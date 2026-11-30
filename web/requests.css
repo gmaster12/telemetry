@@ -194,6 +194,9 @@
 .rq-seasontable td { padding: 8px; border-top: 1px solid var(--hairline); }
 .rq-seasontable input { width: 18px; height: 18px; accent-color: var(--ink); }
 .rq-seasontable tr.is-taken td { color: var(--ink-muted); }
+.rq-season__miss { padding: 0 16px 12px; }
+.rq-season__miss .rq-missing { color: var(--ink); }
+.rq-seasontable .rq-missing { display: flex; margin-top: 6px; color: var(--ink); white-space: nowrap; }
 .rq-num { text-align: right !important; font-variant-numeric: tabular-nums; }
 .rq-advbox summary { cursor: pointer; font-size: 14px; font-weight: 600; }
 .rq-advbox[open] summary { margin-bottom: 10px; }

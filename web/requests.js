@@ -842,7 +842,10 @@
           }).catch(function (e) { eps.replaceChildren(el('p', { class: 'rq-muted', text: e.message })); });
         }
       });
-      list.appendChild(el('li', { class: 'rq-season' }, btn, eps));
+      // a season only partly on Plex can't be requested (Seerr), so it offers Get missing episodes right here too:
+      // once every other season is requested there is no Request button to reach the dialog
+      var miss = s.status === 'partial' && !s.requested ? missingBtn(d, s, false) : null;
+      list.appendChild(el('li', { class: 'rq-season' }, btn, miss ? el('div', { class: 'rq-season__miss' }, miss) : null, eps));
     });
     return el('section', { class: 'rq-panel' }, el('h2', { class: 'rq-h2', text: 'Seasons' }), list);
   }
@@ -889,7 +892,8 @@
         tbody.appendChild(el('tr', { class: taken ? 'is-taken' : null },
           el('td', null, cb), el('td', null, el('label', { for: 'rq-s' + s.number, text: s.name || ('Season ' + s.number) })),
           el('td', { class: 'rq-num', text: String(s.episodes || 0) }),
-          el('td', null, mediaBadge(st, is4k) || (asked ? requestBadge(asked) : badge('neutral', 'Not requested')))));
+          el('td', null, mediaBadge(st, is4k) || (asked ? requestBadge(asked) : badge('neutral', 'Not requested')),
+            st === 'partial' && !asked ? missingBtn(d, s, is4k) : null)));
       });
       var sync = function () { allBox.checked = picks.length > 0 && picks.every(function (c) { return c.checked; }); count(); };
       allBox.addEventListener('change', function () { picks.forEach(function (c) { c.checked = allBox.checked; }); count(); });
@@ -899,7 +903,8 @@
         tbody));
       var failedSeason = rows.some(function (s) { return (is4k ? s.requested4k : s.requested) === 'failed'; });
       if (partly || failedSeason) content.appendChild(el('p', { class: 'rq-muted rq-seasonnote' },
-        [partly ? 'Seerr cannot request a season that is already partly on Plex. If episodes are missing, use Report issue.' : null,
+        [partly ? (me.can.issues && d.media && d.media.mediaId ? 'A season that is already partly on Plex cannot be requested again. Use Get missing episodes and we will add the rest.'
+          : 'A season that is already partly on Plex cannot be requested again. If episodes are missing, use Report issue.') : null,
           failedSeason ? 'A season whose request failed can be tried again from My requests.' : null].filter(Boolean).join(' ')));
     }
     var adv = null;
@@ -971,6 +976,31 @@
         send.disabled = false; count();
       });
     });
+  }
+
+  // "Get missing episodes": Seerr will not take a request for a season that is already partly on Plex, so for those
+  // the request dialog offers this instead. It files a missing-episodes report for that season (as the person, so
+  // they see the reply under Issues), which the admins and the issue autopilot fill. One per season per page load.
+  var missingSent = {};
+  function missingBtn(d, s, is4k) {
+    if (!me.can.issues || !d.media || !d.media.mediaId) return null;
+    var key = d.media.mediaId + ':' + s.number + (is4k ? ':4k' : '');
+    var b = el('button', { type: 'button', class: 'rq-btn rq-btn--sm rq-btn--quiet rq-missing' }, icon('plus', 16), 'Get missing episodes');
+    var done = function (t) { b.disabled = true; b.replaceChildren(icon('check', 16), t); };
+    if (missingSent[key]) done('Missing episodes asked for');
+    b.addEventListener('click', function () {
+      if (b.disabled) return;
+      var name = s.name || ('Season ' + s.number);
+      var body = { issueType: 4, mediaId: d.media.mediaId, problemSeason: s.number,
+        message: 'Missing episodes: ' + name + (is4k ? ' in 4K' : '') + ' is only partly on Plex (' + plural(s.episodes || 0, 'episode', 'episodes') +
+          ' in the season). Please add the episodes that are missing.' };
+      b.disabled = true; b.replaceChildren('Sending');
+      api('POST', '/api/requests/issue', body).then(function () {
+        missingSent[key] = true; done('Missing episodes asked for'); forget();
+        toast('Thanks. We will add the missing episodes of ' + name + '. Follow it under Issues.');
+      }).catch(function (e) { b.disabled = false; b.replaceChildren(icon('plus', 16), 'Get missing episodes'); toast(e.message, 'error'); });
+    });
+    return b;
   }
 
   function issueDialog(kind, d) {
