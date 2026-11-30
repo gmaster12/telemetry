@@ -205,7 +205,7 @@
   function dashRoute() {
     const h = location.hash.replace(/^#\/?/, '').split('?')[0];
     if (!h) return 'home';
-    if (/^(requests|books|cleanup|activity)(\/|$)/.test(h)) return null;
+    if (/^(requests|books|cleanup|activity|users)(\/|$)/.test(h)) return null;   // users: the admins' Users page (users.js); viewers are sent to #/history
     return LEGACY[h] || ROUTE_OF[h] || 'home';
   }
   // Scroll to a part of the dashboard (desktop), or open its tab (phone).
@@ -243,7 +243,9 @@
   ];
   let navActive = 'home';
   // Requests, Books & comics and Unwatched cleanup are their own pages, shown by their own scripts when the address is theirs.
-  const PAGES = { requests: 1, books: 1, cleanup: 1, activity: 1 };
+  const PAGES = { requests: 1, books: 1, cleanup: 1, activity: 1, users: 1 };
+  // The admins' Users page is the people place in the menu and tab bar.
+  const placeOf = (pg) => (pg === 'users' ? 'people' : pg);
   function renderNav() {
     const nav = document.getElementById('nav');
     nav.replaceChildren();
@@ -257,7 +259,7 @@
       const b = el('button', 'sd-navbtn');
       const label = v(n.nav);
       b.type = 'button'; b.title = label; b.setAttribute('aria-label', label);
-      const cur = PAGES[page] ? n.route === page : vh() ? VH_OF_ROUTE[n.route] === window.gsHome.view() : navActive === n.route;
+      const cur = PAGES[page] ? n.route === placeOf(page) : vh() ? VH_OF_ROUTE[n.route] === window.gsHome.view() : navActive === n.route;
       b.setAttribute('aria-current', cur ? 'true' : 'false');
       b.appendChild(icon(v(n.icon), 22));
       b.addEventListener('click', () => window.gsUI.go(hashFor(n.route)));
@@ -1351,7 +1353,7 @@
   function goTab(id) { window.gsUI.go(hashFor(id)); }
   /** Which tab is on screen: a page of its own, the viewer home's view, or the dashboard tab. */
   function currentTab() {
-    if (PAGES[root.dataset.page]) return root.dataset.page;
+    if (PAGES[root.dataset.page]) return placeOf(root.dataset.page);
     if (vh()) return ({ home: 'home', streams: 'streams', history: 'people', subscription: 'home' })[window.gsHome.view()] || 'home';
     return mtab;
   }

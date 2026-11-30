@@ -345,6 +345,20 @@ class Billing:
                 # The date the next payment is due: what "paid up to" defaults to when an admin grants a free period.
                 "next_payment": (shown[0].get("current_period_end") if shown else None)}
 
+    def charges(self, plex_id: str, limit: int = 12) -> list[dict]:
+        """This person's recent Stripe charges, newest first (Users page, Billing). Same matching as summary()."""
+        emails, _ = self._emails_for(plex_id)
+        if not emails:
+            return []
+        q = ",".join("?" * len(emails))
+        with self.lock:
+            custs = [r["id"] for r in self.db.execute(f"SELECT id FROM stripe_customers WHERE email IN ({q})", list(emails))]
+            where = (f"customer IN ({','.join('?' * len(custs))}) OR " if custs else "") + f"email IN ({q})"
+            rows = [dict(r) for r in self.db.execute(f"SELECT * FROM stripe_charges WHERE {where} ORDER BY created DESC LIMIT ?",
+                                                    [*custs, *emails, max(1, min(limit, 50))])]
+        return [{"amount": r["amount"], "amount_refunded": r["amount_refunded"], "currency": r["currency"], "created": r["created"],
+                 "description": r["description"], "status": "refunded" if r["refunded"] else r["status"]} for r in rows]
+
     def status_map(self) -> dict[str, str]:
         """plex_id -> status of the subscription shown first (for flags in the Users search)."""
         owner = self.owner_by_email()

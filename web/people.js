@@ -651,6 +651,8 @@
   // ---------- people section: Users (admin) or My history (viewer) ----------
   function focusUsers() {
     var card = document.getElementById('people-card');
+    // Admins have the Users page (users.js) now; the old search card stays for anyone without it.
+    if (document.getElementById('users-page')) { window.gsUI.go('#/users'); return; }
     if (window.sdGoTab) window.sdGoTab('people');
     if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
     if (picker) setTimeout(function () { picker.focus(); }, 300);
@@ -659,7 +661,8 @@
     var card = document.getElementById('people-card');
     if (!card || !me) return;
     card.replaceChildren();
-    if (me.role === 'admin') return renderUsers(card);
+    // Admins: the Users page (#/users, users.js) replaces the search card at the foot of the dashboard.
+    if (me.role === 'admin') { if (document.getElementById('users-page')) { card.hidden = true; return; } return renderUsers(card); }
     if (!window.dash.can('history')) { card.hidden = true; return; }
     card.hidden = false;
     card.append(el('div', { class: 'sd-sec-head' }, el('h2', { class: 'sd-sec-title', id: 'people-title', text: 'My history' })));
@@ -719,6 +722,7 @@
     canOpen: function (r) { return !!(me && me.role === 'admin' && r && r.user_id); },
     openHistory: openHistory,
     openTitle: openTitle,
+    adminSubscriptionCard: adminSubscriptionCard,   // the Users page's Billing card (users.js)
     // The title on a stream card, as a button that opens that show or movie's play history.
     titleButton: function (r) {
       if (!canOpenTitle(r)) return null;
@@ -737,9 +741,13 @@
       b.type = 'button';
       b.className = 'gp-namebtn ' + (cls || '');
       b.textContent = r.user;
-      b.title = 'See ' + r.user + '’s playback history';
-      b.setAttribute('aria-label', r.user + ', see playback history');
-      b.addEventListener('click', function (e) { e.stopPropagation(); openHistory(r.user_id, r.user); });
+      var page = !!document.getElementById('users-page');   // admins: the person's page on Users (users.js)
+      b.title = page ? 'See everything about ' + r.user : 'See ' + r.user + '’s playback history';
+      b.setAttribute('aria-label', r.user + (page ? ', open their user page' : ', see playback history'));
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        if (page) window.gsUI.go('#/users/' + encodeURIComponent(r.user_id)); else openHistory(r.user_id, r.user);
+      });
       b.addEventListener('keydown', function (e) { e.stopPropagation(); });
       return b;
     }

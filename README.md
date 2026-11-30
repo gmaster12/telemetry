@@ -94,6 +94,18 @@ Then open **Settings** (the sliders button in the top bar):
    paused is handed back on its next run, with no payment email to them).
    **Remove** on the same card puts them back under the normal checks at once.
 
+   **Users page** (admins, `#/users`, the Users button in the menu): three
+   panes. Servers on the left with how many people are on each and how many
+   pay; the people on the chosen server in the middle, newest player first,
+   with search and billing filters (Paying, Behind, Canceled, No billing,
+   Quiet 30 days); and the chosen person on the right (`#/users/<id>`): who
+   they are, their Stripe subscription with Paid by hand and their last 12
+   charges, viewing habits (hours per day for 30 days, most watched, devices,
+   how often they transcode), play history, what they requested and what they
+   did on this site (sign-ins, searches, pages). Someone on more than one
+   server is listed under each. A name on a live stream card opens the same
+   page. Data: `GET /api/users/{id}/profile` (admin only).
+
 6. **Sign-up** (People and billing): lets a new person join without you. On
    `/signup.html` they sign in with Plex (the Plex window also makes a free
    account), pay for one Stripe subscription in a payment form shown on the
@@ -207,6 +219,7 @@ on Settings, Request log, **Needs you** as "Add by hand".
 | `web/settings.js` | The Settings screen |
 | `web/dash-shim.js` | Loads the signed-in user and the data the page may show |
 | `web/people.js` | User menu, Users card, playback history, loading splash |
+| `web/users.js`, `web/users.css` | Users page for admins: servers, people, one person's profile |
 | `web/user-picker.js` | Find-a-person dropdown grouped by Plex server |
 | `web/login.html`, `web/login.js` | Sign-in page |
 | `web/assets/` | Logo, mark, favicon and app icons from the Greystar logo pack |

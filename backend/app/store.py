@@ -589,6 +589,67 @@ class Directory:
         return {"plays_30d": r["plays"], "hours_30d": round((r["sec"] or 0) / 3600, 1), "plays_total": total,
                 "last_play": r["last_play"], "top_titles": top, "servers": servers}
 
+    def watch_profile(self, plex_id: str, tz_min: int = 0, days: int = 30, now: float | None = None) -> dict:
+        """Users page, Viewing habits: every play of one person summed up, plus hours per local day for the last
+        `days` days, most watched titles and devices over the same days, and how often they needed a transcode."""
+        now = int(now or time.time())
+        off = tz_min * 60
+        today = (now + off) // 86400
+        since = (today - days + 1) * 86400 - off   # local midnight, days-1 days ago
+        with self.lock:
+            tot = self.db.execute("SELECT COUNT(*) AS n, COALESCE(SUM(watched_sec), 0) AS sec, MIN(started_at) AS first, MAX(started_at) AS last, "
+                                  "SUM(CASE WHEN method = 'Transcode' THEN 1 ELSE 0 END) AS tc FROM plays WHERE user_id = ?", (plex_id,)).fetchone()
+            recent = [dict(r) for r in self.db.execute(
+                "SELECT title, kind, device, platform, started_at, COALESCE(watched_sec, 0) AS sec FROM plays WHERE user_id = ? AND started_at >= ?",
+                (plex_id, since))]
+        per_day = [0] * days
+        tops: dict[str, dict] = {}
+        devs: dict[tuple, dict] = {}
+        for r in recent:
+            i = (r["started_at"] + off) // 86400 - (today - days + 1)
+            if 0 <= i < days:
+                per_day[i] += r["sec"]
+            t = tops.setdefault(r["title"] or "Unknown", {"title": r["title"] or "Unknown", "kind": r["kind"], "plays": 0, "sec": 0})
+            t["plays"] += 1; t["sec"] += r["sec"]
+            k = (r["device"] or "Unknown device", r["platform"] or "")
+            d = devs.setdefault(k, {"device": k[0], "platform": k[1], "plays": 0})
+            d["plays"] += 1
+        first_day = (today - days + 1) * 86400
+        return {
+            "plays": tot["n"], "hours": round(tot["sec"] / 3600, 1), "first_play": tot["first"], "last_play": tot["last"],
+            "transcode_pct": round(100 * (tot["tc"] or 0) / tot["n"]) if tot["n"] else None,
+            "days": [{"date": time.strftime("%Y-%m-%d", time.gmtime(first_day + i * 86400)), "hours": round(s / 3600, 2)} for i, s in enumerate(per_day)],
+            "hours_window": round(sum(per_day) / 3600, 1), "plays_window": len(recent),
+            "top": [{"title": t["title"], "kind": t["kind"], "plays": t["plays"], "hours": round(t["sec"] / 3600, 1)}
+                    for t in sorted(tops.values(), key=lambda t: (t["sec"], t["plays"]), reverse=True)[:5]],
+            "devices": sorted(devs.values(), key=lambda d: d["plays"], reverse=True)[:4],
+        }
+
+    def user_requests(self, plex_id: str, limit: int = 20) -> tuple[list[dict], int]:
+        """What this person asked for through the site (request_log), newest first, and how many in all."""
+        with self.lock:
+            try:
+                rows = [dict(r) for r in self.db.execute(
+                    "SELECT at, media_type, tmdb_id, title, year, poster, seasons, is4k, status, ended, ended_at, source FROM request_log "
+                    "WHERE who_id = ? ORDER BY at DESC LIMIT ?", (plex_id, max(1, min(limit, 100))))]
+                n = self.db.execute("SELECT COUNT(*) AS n FROM request_log WHERE who_id = ?", (plex_id,)).fetchone()["n"]
+            except sqlite3.OperationalError:   # no request_log yet (Seerr never connected)
+                return [], 0
+        return rows, n
+
+    def user_activity(self, plex_id: str, limit: int = 20) -> tuple[list[dict], int]:
+        """What this person did on the streaming site (activity_log: sign-ins, searches, pages), newest first."""
+        with self.lock:
+            try:
+                rows = [dict(r) for r in self.db.execute(
+                    "SELECT at, type, label, detail, device, source FROM activity_log WHERE who_id = ? AND who_kind IN ('plex', 'emby') "
+                    "ORDER BY at DESC, id DESC LIMIT ?", (plex_id, max(1, min(limit, 100))))]
+                n = self.db.execute("SELECT COUNT(*) AS n FROM activity_log WHERE who_id = ? AND who_kind IN ('plex', 'emby')",
+                                    (plex_id,)).fetchone()["n"]
+            except sqlite3.OperationalError:
+                return [], 0
+        return rows, n
+
     def history(self, plex_id: str, before: int | None = None, limit: int = 50) -> list[dict]:
         before = before or 2**62
         cur = self.db.execute(

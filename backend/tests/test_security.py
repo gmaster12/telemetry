@@ -33,7 +33,7 @@ def signed_in(M, plex_id, email, sections=None):
     return c
 
 
-ADMIN_ONLY_GET = ["/api/users", "/api/users/2002", "/api/users/2002/history", "/api/settings", "/api/settings/billing",
+ADMIN_ONLY_GET = ["/api/users", "/api/users/2002", "/api/users/2002/history", "/api/users/2002/profile", "/api/settings", "/api/settings/billing",
                   "/api/settings/billing/unmatched", "/api/settings/access", "/api/settings/summary", "/api/settings/requests",
                   "/api/settings/requests/log", "/api/settings/requests/log.csv", "/api/status"]
 

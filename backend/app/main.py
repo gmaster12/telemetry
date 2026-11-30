@@ -1238,6 +1238,29 @@ def api_user(request: Request, plex_id: str):
     return {"user": _user_public(u), "stats": directory.user_stats(plex_id), "billing": poller.billing.summary(plex_id)}
 
 
+@app.get("/api/users/{plex_id}/profile")
+def api_user_profile(request: Request, plex_id: str, tz: int = 0):
+    """Users page (admins): everything about one person in one go. Who they are, their Stripe subscription and
+    recent charges, their viewing (totals, hours per day for 30 days, top titles, devices), what they requested
+    and what they did on this site. Play history itself pages through /api/users/{id}/history."""
+    admin(request)
+    u = directory.get_user(plex_id)
+    if not u:
+        raise HTTPException(404, "No such user.")
+    reqs, n_reqs = directory.user_requests(plex_id, 20)
+    acts, n_acts = directory.user_activity(plex_id, 30)
+    return {
+        "user": {**_user_public(u), "first_seen": u.get("first_seen")},
+        "billing": poller.billing.summary(plex_id),
+        "charges": poller.billing.charges(plex_id, 12),
+        "watch": directory.watch_profile(plex_id, max(-840, min(840, tz))),
+        "requests": [{**r, "is4k": bool(r["is4k"]), "seasons": [int(x) for x in (r["seasons"] or "").split(",") if x.strip().isdigit()],
+                      "poster": (IMAGES + "w154" + r["poster"]) if r["poster"] and str(r["poster"]).startswith("/") else None} for r in reqs],
+        "requests_total": n_reqs,
+        "activity": acts, "activity_total": n_acts,
+    }
+
+
 @app.get("/api/users/{plex_id}/history")
 def api_user_history(request: Request, plex_id: str, before: int | None = None, limit: int = 50):
     admin(request)
