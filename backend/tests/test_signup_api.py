@@ -334,3 +334,38 @@ def test_plex_being_down_is_said_plainly(app):
     M.state["pins"].clear()   # plex.tv answers 404 for the PIN
     r = c.get(f"/api/signup/plex/check/{pin['pin_id']}")
     assert r.status_code == 502 and "Plex" in r.json()["detail"]
+
+
+def test_a_members_link_follows_the_sign_up_to_a_referral(app, monkeypatch):
+    """Refer a friend: /r/<code> -> the sign-up page with ?ref -> the Plex check carries it -> paid -> a referral."""
+    import asyncio
+    set_up(app)
+    member = signed_in(app, "4242", "member@example.com")
+
+    async def shared():
+        return {"4242"}, set()
+    monkeypatch.setattr(app.referrals, "_shared_now", shared)
+    code = member.get("/api/referrals/me").json()["code"]
+    c = TestClient(app.app)
+    assert c.get("/r/" + code, follow_redirects=False).headers["location"] == "/signup.html?ref=" + code
+    pin = c.post("/api/signup/plex/start", headers=H).json()
+    M.approve(pin["pin_id"], "tok-new")
+    assert c.get(f"/api/signup/plex/check/{pin['pin_id']}?ref={code.lower()}").json()["step"] == "pay"
+    row = app.signup.by_plex(M.state["people"]["tok-new"]["id"])
+    assert row["ref_code"] == code
+    c.post("/api/signup/checkout", headers=H)
+    M.pay(next(iter(M.state["sessions"])))
+    app.signup._set(row["id"], checked=0)
+    assert c.get("/api/signup/status").json()["step"] == "done"
+    assert asyncio.run(app.referrals.scan()) == 1
+    me = member.get("/api/referrals/me").json()
+    assert me["waiting"] == 1 and me["friends"][0]["state"] == "waiting" and me["friends"][0]["day"] == 0
+
+
+def test_a_bad_ref_is_ignored(app):
+    set_up(app)
+    c = TestClient(app.app)
+    pin = c.post("/api/signup/plex/start", headers=H).json()
+    M.approve(pin["pin_id"], "tok-new")
+    assert c.get(f"/api/signup/plex/check/{pin['pin_id']}?ref=<script>").json()["step"] == "pay"
+    assert app.signup.by_plex(M.state["people"]["tok-new"]["id"])["ref_code"] is None

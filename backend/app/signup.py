@@ -25,6 +25,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import secrets
 import time
 import uuid
@@ -202,6 +203,8 @@ class Signup:
             for col in ("pending", "invites", "linked_at", "billing_at", "requests_at", "ready_at"):   # added after the first sign-up release
                 if col not in cols:
                     self.db.execute(f"ALTER TABLE signups ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
+            if "ref_code" not in cols:   # Refer a friend (referrals.py): whose personal link they came from
+                self.db.execute("ALTER TABLE signups ADD COLUMN ref_code TEXT")
             self.db.commit()
 
     # ---------- settings ----------
@@ -407,12 +410,13 @@ class Signup:
                 f"WHERE c.email IN ({q}) AND s.status IN ({','.join('?' * len(PAYING))})", list(emails) + list(PAYING)).fetchone()["n"]
         return n > 0
 
-    async def begin(self, info: dict, token: str, ip: str | None) -> tuple[str, str | None]:
+    async def begin(self, info: dict, token: str, ip: str | None, ref: str | None = None) -> tuple[str, str | None]:
         """Someone finished the Plex sign-in on the sign-up page. Returns (outcome, cookie token).
 
         Outcomes: `go` (a sign-up was started or picked up again; the cookie is theirs), `member` (already on a
         server: sign in instead), `paying` (already has a subscription), `disabled`, `noemail`, or a closed
-        reason (off, setup, test, full, busy)."""
+        reason (off, setup, test, full, busy).
+        ref: the referral code from a member's personal link (/r/<code>), kept on the row; the first one sticks."""
         pid, email = str(info["id"]), (info.get("email") or "").lower() or None
         if not email:
             return "noemail", None
@@ -429,7 +433,7 @@ class Signup:
             if row and row["state"] in IN_FLIGHT:
                 # They came back (closed the tab after paying, say): carry on where it stood. The email the payment
                 # and the invite were made for stays as it is, whatever their Plex account says now.
-                self._set(row["id"], **mine)
+                self._set(row["id"], **mine, **({"ref_code": ref} if ref and not row.get("ref_code") else {}))
                 return "go", cookie
             try:
                 member = await self.live_member(pid, email)
@@ -455,19 +459,20 @@ class Signup:
             if row:   # an earlier sign-up that never paid, or a member who left and is coming back
                 async with self._lock_for(row["id"]):
                     cur = self.get(row["id"])
+                    keep_ref = {"ref_code": ref} if ref and not (cur or {}).get("ref_code") else {}
                     if cur and cur["state"] in IN_FLIGHT:   # another tab opened a payment form meanwhile: leave it be
-                        self._set(row["id"], **mine)
+                        self._set(row["id"], **mine, **keep_ref)
                     else:
-                        self._set(row["id"], **mine, **who, state="plex_ok", server_id=None, sections=None, checkout_session=None,
+                        self._set(row["id"], **mine, **who, **keep_ref, state="plex_ok", server_id=None, sections=None, checkout_session=None,
                                   customer=None, subscription=None, attempts=0, last_error=None, alerted=0, created=now, checked=0,
                                   paid_at=None, invited_at=None, active_at=None, pending=0, invites=0)
             else:
                 with self.lock:
                     self.db.execute(
-                        "INSERT INTO signups (id, token_hash, plex_id, username, title, email, thumb, plex_token_enc, state, ip, created, updated) "
-                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "INSERT INTO signups (id, token_hash, plex_id, username, title, email, thumb, plex_token_enc, state, ip, created, updated, ref_code) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (secrets.token_urlsafe(12), mine["token_hash"], pid, who["username"], who["title"], email, who["thumb"],
-                         mine["plex_token_enc"], "plex_ok", ip, now, now))
+                         mine["plex_token_enc"], "plex_ok", ip, now, now, ref))
                     self.db.commit()
         return "go", cookie
 
@@ -936,7 +941,7 @@ def make_router(svc: Signup, admin: Callable[[Request], Any], client_ip: Callabl
         return resp
 
     @r.get("/api/signup/plex/check/{pin_id}")
-    async def plex_check(pin_id: int, request: Request):
+    async def plex_check(pin_id: int, request: Request, ref: str | None = None):
         nonce = request.cookies.get(PIN_COOKIE, "")
         bound = pins.get(nonce)
         if not bound or bound[0] != pin_id:
@@ -950,7 +955,8 @@ def make_router(svc: Signup, admin: Callable[[Request], Any], client_ip: Callabl
         except (PlexError, httpx.HTTPError):
             raise HTTPException(502, PLEX_DOWN)
         pins.pop(nonce, None)
-        outcome, cookie = await svc.begin(info, token, client_ip(request))
+        code = (ref or "").strip().upper()
+        outcome, cookie = await svc.begin(info, token, client_ip(request), ref=code if re.fullmatch(r"[A-Z0-9]{4,12}", code) else None)
         if outcome == "noemail":
             raise HTTPException(400, "Your Plex account has no email address. Add one in Plex, then try again.")
         if outcome == "disabled":

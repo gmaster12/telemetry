@@ -44,6 +44,7 @@ from .requests_api import IMAGES, make_router
 from .secrets import SecretBox
 from .seerr import Requests, SeerrError
 from .signup import Signup, make_router as signup_router
+from .referrals import Referrals, make_router as referrals_router
 from .store import Directory, Store
 
 logging.basicConfig(level=env("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -91,6 +92,9 @@ signup = Signup(store, directory, poller.http, lambda: client_id(), billing=poll
 signup.notifier = notifier
 signup.poller = poller
 signup.requests = seerr   # the new member's Requests account is made while the last sign-up screen waits
+# Refer a friend (app/referrals.py): personal sign-up links, the 60-day count, rewards for Glenn to apply by hand.
+referrals = Referrals(store, directory, billing=poller.billing, http=poller.http, client_id=lambda: client_id())
+referrals.notifier = notifier
 add_requests_section(store)
 add_mystreams_section(store)
 add_books_section(store)
@@ -113,7 +117,9 @@ async def lifespan(app: FastAPI):
     notes = asyncio.create_task(notifier.loop())
     copies = asyncio.create_task(backups.loop())
     joins = asyncio.create_task(signup.loop())
+    refs = asyncio.create_task(referrals.loop())
     yield
+    refs.cancel()
     joins.cancel()
     copies.cancel()
     notes.cancel()
@@ -158,7 +164,7 @@ SIGNUP_PERMISSIONS = PERMISSIONS.replace("payment=()", 'payment=(self "https://j
 # ---------- auth ----------
 PUBLIC_PATHS = {"/healthz", "/login.html", "/login.js", "/system.css", "/manifest.webmanifest", "/favicon.ico", "/sw.js",
                 "/signup.html", "/signup.js", "/signup.css"}
-PUBLIC_PREFIXES = ("/assets/", "/vendor/", "/api/auth/", "/api/signup/")
+PUBLIC_PREFIXES = ("/assets/", "/vendor/", "/api/auth/", "/api/signup/", "/r/")   # /r/<code>: a member's sign-up link
 
 
 @app.middleware("http")
@@ -651,6 +657,7 @@ async def settings_summary():
         "backups": {k: v for k, v in backups.status().items() if k not in ("files", "folder")},
         "signup": {"enabled": signup.settings()["enabled"], "ready": not signup.problems(), "counts": signup.counts(),
                    "server": (signup.server() or {}).get("name"), "mode": signup.settings()["mode"]},
+        "referrals": {"pending": referrals.pending(), "error": referrals.last_error},
     }
 
 
@@ -1905,6 +1912,8 @@ app.include_router(signup_router(
     signup, admin, lambda request: _client_ip(request),
     on_member=lambda request, row, session: activity.signed_in(request, "plex", row["plex_id"], row.get("title") or row.get("username"), session, False),
     on_change=lambda request, label: activity.record(request, request.state.principal, "change", label)))
+app.include_router(referrals_router(referrals, me, admin,
+                                    on_change=lambda request, label: activity.record(request, request.state.principal, "change", label)))
 
 
 # ---------- phone and computer alerts (Web Push, app/push.py; web/push.js and web/sw.js) ----------

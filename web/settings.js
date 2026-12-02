@@ -112,6 +112,7 @@
     alerts: { title: 'Alerts', scope: 'all', lead: 'When a server counts as running hot. A hot server turns amber on the capacity rings and shows up under Alerts.' },
     access: { title: 'Access', scope: 'all', lead: 'Who can sign in and what each person can see. Anyone you share a Plex server with can sign in with Plex.' },
     billing: { title: 'Billing', scope: 'all', lead: 'Shows each person their own Stripe subscription. The key is read-only: nothing is ever charged or changed from here.' },
+    referrals: { title: 'Referrals', scope: 'all', lead: 'Refer a friend: each member has a sign-up link. A friend counts after keeping their subscription 60 days; 2 make the member\'s subscription half price, 5 make it free. Rewards are applied by hand in Stripe, then marked here.' },
     signup: { title: 'Sign-up', scope: 'all', lead: 'Lets a new person join on their own: they sign in with Plex (or make an account), pay for a subscription, and are added to one server straight away. Nobody is added until Stripe confirms the payment.' },
     reqlog: { title: 'Request log', scope: 'all', lead: 'Every movie, series, comic, ebook and audiobook requested through this site: who asked, when, and where it stands now.' },
     requests: { title: 'Requests', scope: 'all', lead: 'Connects your Seerr so people can find movies and series and request them here, without signing in to Seerr. Each person acts as their own Seerr account, so its permissions, limits and approvals still apply.' },
@@ -126,7 +127,7 @@
     { key: 'you', title: 'Your dashboard', scope: 'Just you', views: ['display', 'cards', 'globe'] },
     { key: 'data', title: 'Servers and data', scope: 'Everyone', views: ['plex', 'netdata', 'alerts', 'backups'] },
     { key: 'media', title: 'Requests and media', scope: 'Everyone', views: ['requests', 'reqlog', 'arr', 'books'] },
-    { key: 'people', title: 'People and billing', scope: 'Everyone', views: ['access', 'billing', 'signup'] }
+    { key: 'people', title: 'People and billing', scope: 'Everyone', views: ['access', 'billing', 'signup', 'referrals'] }
   ];
   function roomOf(view) { return ROOMS.filter(function (r) { return r.views.indexOf(view) >= 0; })[0] || null; }
   // Find a setting: words people might look for, per section.
@@ -141,6 +142,7 @@
     access: 'access people viewers sections permissions admins admin login password sync users turn off',
     billing: 'billing stripe subscription key customers unmatched match paypal',
     signup: 'sign up signup join new member register invite checkout price subscription stripe publishable key server libraries cap full',
+    referrals: 'refer referral referrals friend friends invite link reward rewards half price free discount assign referrer',
     requests: 'requests seerr overseerr api key 4k approve link people movies series',
     reqlog: 'request log csv export needs you searches that found nothing import earlier books comics ebooks audiobooks not released not out yet',
     arr: 'radarr sonarr download progress unwatched cleanup delete remove days review auto',
@@ -193,6 +195,7 @@
     } else if (t === 'access') loadAccess();
     else if (t === 'billing') loadBilling();
     else if (t === 'signup') loadSignup();
+    else if (t === 'referrals') loadReferrals();
     else if (t === 'requests') loadRequests();
     else if (t === 'books') loadBooks();
     else if (t === 'arr') loadArr();
@@ -270,6 +273,7 @@
     var sg = s.signup || {}, sgc = sg.counts || {};
     if (sgc.stuck) out.push({ view: 'signup', tone: 'danger', text: sgc.stuck + (sgc.stuck === 1 ? ' person has' : ' people have') + ' paid but ' + (sgc.stuck === 1 ? 'is' : 'are') + ' not on Plex yet.' });
     if (sg.enabled && !sg.ready) out.push({ view: 'signup', tone: 'danger', text: 'Sign-up is on but its setup is incomplete, so nobody can join.' });
+    if (s.referrals && s.referrals.pending) out.push({ view: 'referrals', tone: 'warning', text: s.referrals.pending + (s.referrals.pending === 1 ? ' referral reward is' : ' referral rewards are') + ' waiting for you to change a subscription.' });
     if (s.billing.connected && s.billing.unmatched) out.push({ view: 'billing', tone: 'warning', text: s.billing.unmatched + ' Stripe ' + (s.billing.unmatched === 1 ? 'customer is' : 'customers are') + ' not matched to a Plex user.' });
     return out;
   }
@@ -311,6 +315,7 @@
       if (su0.ready && su0.mode === 'test') return ['warning', 'Test mode, closed to the public'];
       return su0.ready ? ['success', 'Open, joins ' + (su0.server || 'a server')] : ['danger', 'Setup incomplete'];
     }
+    if (view === 'referrals') { var rfs = s.referrals || {}; return rfs.pending ? ['warning', rfs.pending + ' to apply'] : ['neutral', 'Nothing to apply']; }
     if (view === 'requests') return !rq.connected ? ['neutral', 'Not connected'] : rq.error ? ['danger', 'Seerr not answering'] : rq.pending ? ['warning', rq.pending + ' waiting'] : ['success', 'Seerr on'];
     if (view === 'reqlog') return rq.needs_you ? ['danger', rq.needs_you + ' need' + (rq.needs_you === 1 ? 's' : '') + ' you'] : lg.total ? ['neutral', (lg.day || 0) + ' in the last 24 h'] : ['neutral', 'Nothing yet'];
     if (view === 'books') return bk.enabled ? ['success', 'On'] : ['neutral', bk.has_secret ? 'Off' : 'Not connected'];
@@ -1278,6 +1283,105 @@
     }).catch(function (e) { msgs[key] = { kind: 'error', text: e.message }; }));
   }
 
+  // ---------- Referrals (app/referrals.py): rewards to apply by hand, every referral, assign a referrer ----------
+  var rf = null, rfAssign = null, rfFriendPicker = null, rfRefPicker = null, rfRemove = null;
+  var RF_STATE = { waiting: 'Counting', counted: 'Counts', lost: 'Didn\u2019t stay', ineligible: 'Not counted' };
+  function rfDay(ts) { return ts ? new Date(ts * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''; }
+  function rfMoney(s) { return s && s.amount != null ? '$' + (s.amount / 100).toFixed(2) + (s.interval ? '/' + s.interval : '') : ''; }
+  function loadReferrals() {
+    if (!isAdmin()) return Promise.resolve();
+    return Promise.all([api('GET', '/api/settings/referrals'), api('GET', '/api/settings'), accUsers ? null : loadAccUsers(true)]).then(function (r) {
+      rf = r[0]; state = r[1];
+    }).then(render).catch(function (e) { setMsg('load', 'error', e.message); });
+  }
+  function rfAct(key, promise, okText) {
+    return withBusy(key, promise.then(function (r) { rf = r; msgs.rf = okText ? { kind: 'ok', text: okText } : null; })
+      .catch(function (e) { msgs.rf = { kind: 'error', text: e.message }; }));
+  }
+  function renderReferrals(pane) {
+    if (!rf) { pane.appendChild(el('p', { class: 'st-note', text: 'Loading…' })); return; }
+    // Rewards to apply
+    var rw = rf.rewards || [];
+    var rwList = el('ul', { class: 'st-list' });
+    rw.forEach(function (w) {
+      var subs = (w.subscriptions || []).map(function (s) { return [s.plan, rfMoney(s), s.status !== 'active' ? s.status : null, s.id].filter(Boolean).join(' · '); });
+      rwList.appendChild(el('li', { class: 'st-item' },
+        el('div', { class: 'st-item__top' },
+          el('span', { class: 'st-item__name', text: w.name + ': ' + w.label }),
+          el('span', { class: 'st-tag', text: w.applied_at ? 'Applied' : 'To apply' }),
+          el('span', { class: 'st-spacer' }),
+          el('button', { type: 'button', class: 'st-btn' + (w.applied_at ? ' st-btn--quiet' : ' st-btn--primary'), disabled: busy['rfw-' + w.id],
+            text: w.applied_at ? 'Mark not applied' : 'Mark applied',
+            onclick: function () { rfAct('rfw-' + w.id, api('PUT', '/api/settings/referrals/rewards/' + w.id, { applied: !w.applied_at }),
+              w.applied_at ? null : w.name + ': marked applied. They see it on their Refer a friend page.'); } })),
+        el('div', { class: 'st-item__meta', text: w.counted + ' friends count · reached ' + rfDay(w.reached_at) + (w.applied_at ? ' · applied ' + rfDay(w.applied_at) + (w.applied_by ? ' by ' + w.applied_by : '') : '') }),
+        el('div', { class: 'st-item__meta', text: subs.length ? 'Stripe: ' + subs.join(' | ') : 'No active Stripe subscription (PayPal or not linked): adjust it where they pay.' })));
+    });
+    pane.appendChild(el('section', { class: 'st-section' },
+      el('h3', { text: rf.pending ? rf.pending + (rf.pending === 1 ? ' reward to apply' : ' rewards to apply') : 'Rewards' }),
+      el('p', { class: 'st-note', text: '2 friends who stay ' + rf.count_days + ' days: half price. 5: free. Change their Stripe subscription by hand, then mark it applied here. Hermes also emails you each new one.' }),
+      rw.length ? rwList : el('p', { class: 'st-note', text: 'Nobody has reached a reward yet.' })));
+
+    // Assign a referrer by hand
+    var peeps = peopleForPicker();
+    if (rfAssign) {
+      if (!rfFriendPicker) rfFriendPicker = window.gsUserPicker({ idPrefix: 'rff', inline: true, placeholder: 'Find the friend who signed up', icon: window.sdIcon,
+        onPick: function (p) { rfAssign.friend = p; render(); } });
+      if (!rfRefPicker) rfRefPicker = window.gsUserPicker({ idPrefix: 'rfr', inline: true, placeholder: 'Find the member who referred them', icon: window.sdIcon,
+        onPick: function (p) { rfAssign.referrer = p; render(); } });
+      rfFriendPicker.setData({ servers: accServers, people: peeps });
+      rfRefPicker.setData({ servers: accServers, people: peeps });
+    }
+    var assignSec = el('section', { class: 'st-section' }, el('h3', { text: 'Assign a referrer' }),
+      el('p', { class: 'st-note', text: 'For a friend who signed up without the link. Their Stripe subscription starts the ' + rf.count_days + ' days; with no Stripe subscription, count it by hand below when it is time.' }));
+    if (!rfAssign) {
+      assignSec.appendChild(el('div', { class: 'st-row' }, el('button', { type: 'button', class: 'st-btn', text: 'Assign a referrer', onclick: function () { rfAssign = {}; render(); } })));
+    } else {
+      assignSec.appendChild(el('div', { class: 'st-editor' },
+        el('div', { class: 'st-editor__head' }, el('div', null, el('b', { text: '1. The friend' }), el('span', { text: rfAssign.friend ? rfAssign.friend.name : 'Not picked yet' }))),
+        rfAssign.friend ? null : rfFriendPicker.el,
+        el('div', { class: 'st-editor__head' }, el('div', null, el('b', { text: '2. Referred by' }), el('span', { text: rfAssign.referrer ? rfAssign.referrer.name : 'Not picked yet' }))),
+        rfAssign.referrer ? null : rfRefPicker.el,
+        el('div', { class: 'st-row' }, el('span', { class: 'st-spacer' }),
+          el('button', { type: 'button', class: 'st-btn st-btn--quiet', text: 'Cancel', onclick: function () { rfAssign = null; rfFriendPicker = null; rfRefPicker = null; render(); } }),
+          el('button', { type: 'button', class: 'st-btn st-btn--primary', text: busy['rf-assign'] ? 'Saving…' : 'Save', disabled: !(rfAssign.friend && rfAssign.referrer) || busy['rf-assign'],
+            onclick: function () {
+              var a = rfAssign;
+              rfAct('rf-assign', api('POST', '/api/settings/referrals/assign', { friend: String(a.friend.key), referrer: String(a.referrer.key) }),
+                a.referrer.name + ' is now the referrer of ' + a.friend.name + '.').then(function () {
+                if (msgs.rf && msgs.rf.kind === 'ok') { rfAssign = null; rfFriendPicker = null; rfRefPicker = null; render(); }
+              });
+            } }))));
+    }
+    pane.appendChild(assignSec);
+
+    // Every referral
+    var list = el('ul', { class: 'st-list' });
+    (rf.referrals || []).forEach(function (r) {
+      var meta = [r.source === 'admin' ? 'Assigned' + (r.assigned_by ? ' by ' + r.assigned_by : '') : 'Signed up with the link',
+        'started ' + rfDay(r.started),
+        r.state === 'waiting' ? 'counts ' + rfDay(r.counts_on) : r.state === 'counted' ? 'counted ' + rfDay(r.counted_at) : r.state === 'lost' ? 'ended ' + rfDay(r.lost_at) : null,
+        r.subscription ? 'Stripe ' + r.subscription : 'no Stripe subscription'].filter(Boolean).join(' · ');
+      list.appendChild(el('li', { class: 'st-item' },
+        el('div', { class: 'st-item__top' },
+          el('span', { class: 'st-item__name', text: (r.friend_display || r.friend) + ', referred by ' + (r.referrer_name || r.referrer) }),
+          el('span', { class: 'st-tag', text: RF_STATE[r.state] || r.state }),
+          el('span', { class: 'st-spacer' }),
+          r.state === 'waiting' && !r.subscription ? el('button', { type: 'button', class: 'st-btn', text: 'Count it now', disabled: busy['rfc-' + r.id],
+            onclick: function () { rfAct('rfc-' + r.id, api('POST', '/api/settings/referrals/' + r.id + '/count'), (r.friend_display || 'It') + ' now counts.'); } }) : null,
+          rfRemove === r.id ? el('span', { class: 'st-row' },
+            el('button', { type: 'button', class: 'st-btn st-btn--quiet', text: 'Keep', onclick: function () { rfRemove = null; render(); } }),
+            el('button', { type: 'button', class: 'st-btn st-btn--danger', text: 'Remove', onclick: function () {
+              rfRemove = null; rfAct('rfd-' + r.id, api('DELETE', '/api/settings/referrals/' + r.id), 'Removed.'); } }))
+            : el('button', { type: 'button', class: 'st-btn st-btn--quiet', text: 'Remove…', onclick: function () { rfRemove = r.id; render(); } })),
+        el('div', { class: 'st-item__meta', text: meta }),
+        r.reason ? el('div', { class: 'st-item__meta', text: r.reason }) : null));
+    });
+    pane.appendChild(el('section', { class: 'st-section' }, el('h3', { text: 'Referrals (' + (rf.referrals || []).length + ')' }),
+      (rf.referrals || []).length ? list : el('p', { class: 'st-note', text: 'Nobody has signed up with a member\u2019s link yet.' })));
+    pane.appendChild(message('rf'));
+  }
+
   function renderSignup(pane) {
     if (!su) { pane.appendChild(el('p', { class: 'st-note', text: 'Loading…' })); return; }
     var cap = su.capacity || {}, counts = su.counts || {};
@@ -2139,6 +2243,8 @@
       renderBilling(pane);
     } else if (tab === 'signup') {
       renderSignup(pane);
+    } else if (tab === 'referrals') {
+      renderReferrals(pane);
     } else if (tab === 'requests') {
       renderRequests(pane);
     } else if (tab === 'books') {

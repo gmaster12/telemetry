@@ -65,6 +65,20 @@
   function stopTimer() { if (timer) clearTimeout(timer); timer = null; }
   // With Stripe test keys the page is closed to the public; the test accounts get in from /signup.html?test
   function testing() { return !!(cfg && cfg.test) && /[?&]test(=|&|$)/.test(window.location.search); }
+  // Refer a friend: a member's personal link (/r/<code>) arrives as ?ref=<code>. Kept in this browser for 30 days, so
+  // coming back later through the plain address still credits the friend who sent it; the first link sticks.
+  var REF_KEY = 'gs-ref';
+  function refCode() {
+    var m = /[?&]ref=([A-Za-z0-9]{4,12})(&|$)/.exec(window.location.search), now = Date.now(), saved = null;
+    try { saved = JSON.parse(localStorage.getItem(REF_KEY) || 'null'); } catch (e) { saved = null; }
+    if (saved && (!saved.code || now - saved.at > 30 * 864e5)) saved = null;
+    if (!saved && m) {
+      saved = { code: m[1].toUpperCase(), at: now };
+      try { localStorage.setItem(REF_KEY, JSON.stringify(saved)); } catch (e) { /* private mode: the address still has it */ }
+    }
+    return saved ? saved.code : m ? m[1].toUpperCase() : null;
+  }
+  refCode();   // remember it now, even if they come back to sign up another day
   function dropCheckout() { if (checkout) { try { checkout.destroy(); } catch (e) { /* already gone */ } checkout = null; } }
 
   function mark(step) {
@@ -130,7 +144,8 @@
       msg.hidden = false;
       var started = Date.now();
       var poll = function () {
-        get('/api/signup/plex/check/' + encodeURIComponent(pin.pin_id)).then(function (r) {
+        var ref = refCode();
+        get('/api/signup/plex/check/' + encodeURIComponent(pin.pin_id) + (ref ? '?ref=' + encodeURIComponent(ref) : '')).then(function (r) {
           if (r && r.pending) {
             if (Date.now() - started > 10 * 60 * 1000) throw new Error('The Plex sign-in timed out. Try again.');
             timer = setTimeout(poll, 2000);

@@ -14,7 +14,7 @@
   if (!root || !box || !window.dash) return;
 
   var LAYOUTS = ['doors', 'hub', 'month'];
-  var VIEWS = ['home', 'streams', 'history', 'subscription'];
+  var VIEWS = ['home', 'streams', 'history', 'subscription', 'refer'];
   var DAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   var cache = {};
   var period = 'month';
@@ -66,6 +66,7 @@
     if (VIEWS.indexOf(v) < 0) v = 'home';
     root.dataset.vview = v;
     if (v === 'home') render();
+    if (v === 'refer' && window.gsRefer) window.gsRefer.render();   // Refer a friend (refer.js)
     if (window.sdNavChanged) window.sdNavChanged();
   }
   function apply() {
@@ -73,7 +74,8 @@
     root.classList.toggle('gs-vh', on);
     if (!on) { delete root.dataset.vview; delete root.dataset.vlayout; return; }
     root.dataset.vlayout = layout();
-    if (!root.dataset.vview) root.dataset.vview = 'home';
+    // A fresh load of #/refer (a bell or phone alert link) opens Refer a friend, not the home.
+    if (!root.dataset.vview) root.dataset.vview = /^#\/refer(\?|$)/.test(location.hash) ? 'refer' : 'home';
   }
 
   // ---------- shared bits ----------
@@ -119,6 +121,9 @@
     return wrap;
   }
 
+  // Refer a friend (refer.js, Glenn's pick B): the yellow pill under the search box.
+  function referPill(where) { return window.gsRefer ? window.gsRefer.pill(where) : null; }
+
   // ---------- Four big doors ----------
   function doors() {
     var grid = el('div', { class: 'vh-doors' });
@@ -135,7 +140,7 @@
       req.append(el('div', { class: 'vh-door__body' },
         el('span', { class: 'vh-eyebrow', text: 'Request something' }),
         el('b', { class: 'vh-door__big', text: (window.gsBooks && window.gsBooks.usable && window.gsBooks.usable()) ? 'Missing a movie, show or book? Ask for it here.' : 'Missing a movie or show? Ask for it here.' }),
-        searchForm('vh-search--door', 'Search movies and series'), status));
+        searchForm('vh-search--door', 'Search movies and series'), referPill('door'), status));
       grid.appendChild(req);
       get('/api/requests/attention').then(function (a) {
         if (a.failed && a.failed.length) {
@@ -293,6 +298,7 @@
       el('div', { class: 'vh-hubhead' },
         el('h1', { class: 'vh-hubtitle', text: 'What do you want to watch?' }),
         searchForm('vh-search--hero', 'Search movies, series and people'),
+        referPill('hub'),
         el('nav', { class: 'vh-chips', 'aria-label': 'Browse' },
           [['Trending', rqLink('')], ['Movies', rqLink('movies')], ['Series', rqLink('tv')], ['Watchlist', rqLink('watchlist')], ['My requests', rqLink('mine')]].map(function (c) {
             return el('a', { class: 'vh-chip', href: c[1], text: c[0] });
@@ -444,7 +450,12 @@
   var started = false;
   window.dash.onData(function () {
     if (!active()) { apply(); return; }
-    if (!started) { started = true; render(); if (window.sdNavChanged) window.sdNavChanged(); return; }
+    if (!started) {
+      started = true; render();
+      if (view() === 'refer' && window.gsRefer) window.gsRefer.render();
+      if (window.sdNavChanged) window.sdNavChanged();
+      return;
+    }
     apply();
     if (view() === 'home' && layout() === 'doors') fillNow();
   });

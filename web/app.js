@@ -194,7 +194,7 @@
      they are places on the one long page. The old anchors (#streams-card and so on) still open the right one. */
   const LEGACY = { summary: 'home', vhome: 'home', top: 'home', 'servers-card': 'servers', 'capacity-card': 'servers', 'streams-card': 'streams',
     'people-card': 'people', 'bandwidth-card': 'bandwidth', alerts: 'alerts', 'sub-card': 'subscription' };
-  const ROUTE_OF = { home: 'home', servers: 'servers', streams: 'streams', alerts: 'alerts', users: 'people', history: 'people', bandwidth: 'bandwidth', subscription: 'subscription' };
+  const ROUTE_OF = { home: 'home', servers: 'servers', streams: 'streams', alerts: 'alerts', users: 'people', history: 'people', bandwidth: 'bandwidth', subscription: 'subscription', refer: 'refer' };
   const CARD_OF = { servers: 'servers-card', streams: 'streams-card', alerts: 'servers-card', people: 'people-card', bandwidth: 'bandwidth-card', subscription: 'sub-card' };
   function hashFor(r) {
     if (r === 'people') return isAdmin() ? '#/users' : '#/history';
@@ -220,7 +220,7 @@
   const off = (k) => !!(window.gsCards && window.gsCards.off(k));
   const isAdmin = () => !!(window.dash.isAdmin && window.dash.isAdmin());
   const vh = () => !!(window.gsHome && window.gsHome.active());
-  const VH_OF_ROUTE = { home: 'home', streams: 'streams', people: 'history', subscription: 'subscription' };
+  const VH_OF_ROUTE = { home: 'home', streams: 'streams', people: 'history', subscription: 'subscription', refer: 'refer' };
   /* Every place, once: the desktop menu (nav) and the phone tab bar (tab) both come from this list, with the same
      names. route is the address (#/route); more: on a phone it goes under More when there are more than five tabs. */
   const v = (x) => (typeof x === 'function' ? x() : x);
@@ -1354,7 +1354,7 @@
   /** Which tab is on screen: a page of its own, the viewer home's view, or the dashboard tab. */
   function currentTab() {
     if (PAGES[root.dataset.page]) return placeOf(root.dataset.page);
-    if (vh()) return ({ home: 'home', streams: 'streams', history: 'people', subscription: 'home' })[window.gsHome.view()] || 'home';
+    if (vh()) return ({ home: 'home', streams: 'streams', history: 'people', subscription: 'home', refer: 'home' })[window.gsHome.view()] || 'home';
     return mtab;
   }
   let alertsNow = 0;
@@ -1426,11 +1426,11 @@
     if (vh()) {
       const v = VH_OF_ROUTE[r] || 'home';
       window.gsHome.setView(v);
-      mtab = { home: 'home', streams: 'streams', history: 'people', subscription: 'home' }[v];
+      mtab = { home: 'home', streams: 'streams', history: 'people', subscription: 'home', refer: 'home' }[v];
       root.dataset.mtab = mtab;
     } else {
-      navActive = r === 'alerts' || r === 'subscription' ? 'home' : r;
-      let t = r === 'subscription' || r === 'bandwidth' ? 'home' : r;
+      navActive = r === 'alerts' || r === 'subscription' || r === 'refer' ? 'home' : r;   // refer: members only (home.js)
+      let t = r === 'subscription' || r === 'bandwidth' || r === 'refer' ? 'home' : r;
       if (!okTabs().some((x) => x.id === t)) t = (okTabs()[0] || { id: 'home' }).id;
       mtab = t; root.dataset.mtab = t;
     }
@@ -1445,7 +1445,7 @@
   window.addEventListener('hashchange', applyRoute);
 
   /* The browser tab names the page (Requests and Books & comics set their own). */
-  const TITLE_OF = { home: 'Home', bandwidth: 'Bandwidth', servers: 'Servers', streams: 'Streams', alerts: 'Alerts', subscription: 'My subscription' };
+  const TITLE_OF = { home: 'Home', bandwidth: 'Bandwidth', servers: 'Servers', streams: 'Streams', alerts: 'Alerts', subscription: 'My subscription', refer: 'Refer a friend' };
   function setDocTitle(r) {
     const name = r === 'people' ? (isAdmin() ? 'Users' : 'My history') : TITLE_OF[r] || 'Home';
     document.title = (r === 'home' ? 'Greystar Telemetry' : name + ' · Greystar Telemetry');
@@ -1493,6 +1493,7 @@
         else if (v === 'streams') title = txt('str-title', 'Your streams');
         else if (v === 'history') title = txt('people-title', 'My history');
         else if (v === 'subscription') title = 'My subscription';
+        else if (v === 'refer') title = 'Refer a friend';
       } else {
         title = { home: txt('title', 'Active streams'), servers: 'Servers', streams: txt('str-title', 'Live streams'), alerts: 'Alerts', people: txt('people-title', 'Users') }[mtab] || null;
         if (mtab === 'alerts') count = txt('al-count', '');
