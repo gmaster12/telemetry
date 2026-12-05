@@ -320,6 +320,29 @@ class Arr:
             return None
         return hit
 
+    async def show_by_tmdb(self, tmdb_id: int | None, year: int | None = None) -> dict | None:
+        """The one Sonarr lookup result whose TMDB id is this one, or None. For new shows TMDB lists with neither a
+        TheTVDB nor an IMDb id, Sonarr's `tmdb:` lookup still finds the TheTVDB entry. Sonarr also returns shows whose
+        TheTVDB id happens to equal the number, so only an exact tmdbId match counts, with the same year check."""
+        c = self.client("sonarr")
+        try:
+            tmdb_id = int(tmdb_id or 0)
+        except (TypeError, ValueError):
+            return None
+        if not c or tmdb_id <= 0:
+            return None
+
+        async def fetch():
+            return await c.call("GET", "/series/lookup", params={"term": f"tmdb:{tmdb_id}"}, timeout=30) or []
+        rows = [x for x in await self._cached(f"tmdb:{tmdb_id}", 300, fetch)
+                if x.get("tvdbId") and int(x.get("tmdbId") or 0) == tmdb_id]
+        if len(rows) != 1:
+            return None
+        hit = rows[0]
+        if year and hit.get("year") and abs(int(hit["year"]) - int(year)) > 1:
+            return None
+        return hit
+
     async def add_show(self, hit: dict, seasons: list[int], *, profile_id: int, root: str, season_folder: bool,
                        series_type: str | None = None) -> dict:
         """Add the show from `show_by_imdb` to Sonarr with only the asked-for seasons monitored, and search for them.

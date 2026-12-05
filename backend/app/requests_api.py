@@ -472,7 +472,9 @@ def make_router(svc: Requests, directory, need: Callable[[Request, str], Any], m
         if not arr or (d.get("externalIds") or {}).get("tvdbId"):
             return None
         try:
-            hit = await arr.show_by_imdb((d.get("externalIds") or {}).get("imdbId"), int(year(d)) if year(d) else None)
+            yr = int(year(d)) if year(d) else None
+            hit = (await arr.show_by_imdb((d.get("externalIds") or {}).get("imdbId"), yr)
+                   or await arr.show_by_tmdb(d.get("id"), yr))
         except (ArrError, ValueError):
             return None
         return None if not hit else "added" if hit.get("id") else "possible"
@@ -614,7 +616,7 @@ def make_router(svc: Requests, directory, need: Callable[[Request, str], Any], m
 
     async def add_without_seerr(p, uid, u: dict, b: dict, d: dict) -> dict:
         """A show TMDB has no TheTVDB id for: Seerr would answer 201 and make nothing. Sonarr can still find most of
-        these by IMDb id, so add it there directly with Seerr's own default profile and folder; once it is on Plex,
+        these by IMDb id (or, with no IMDb id, by TMDB id), so add it there directly with Seerr's own default profile and folder; once it is on Plex,
         Seerr's library scan marks it available as usual. When that is not possible (no IMDb id, no single exact
         match, 4K, no Sonarr, or the person's requests need approval) it goes on the admins' Needs you list."""
         title = d.get("name") or d.get("title")
@@ -628,7 +630,9 @@ def make_router(svc: Requests, directory, need: Callable[[Request, str], Any], m
         hit, conf = None, None
         if arr and not b.get("is4k") and seasons and has(perms, "AUTO_APPROVE", "AUTO_APPROVE_TV", "MANAGE_REQUESTS"):
             try:
-                hit = await arr.show_by_imdb((d.get("externalIds") or {}).get("imdbId"), int(year(d)) if year(d) else None)
+                yr = int(year(d)) if year(d) else None
+                hit = (await arr.show_by_imdb((d.get("externalIds") or {}).get("imdbId"), yr)
+                       or await arr.show_by_tmdb(b["mediaId"], yr))
             except (ArrError, ValueError) as e:
                 log.warning("Sonarr IMDb lookup failed for TMDB %s: %s", b["mediaId"], e)
             conf = await sonarr_defaults() if hit else None

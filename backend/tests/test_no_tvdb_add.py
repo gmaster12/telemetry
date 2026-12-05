@@ -78,3 +78,19 @@ def test_anything_uncertain_goes_to_the_admins_and_adds_nothing(cx, show, why):
     assert r.status_code == 409 and "let the admin know" in r.json()["detail"]
     assert A.state["added"] == [] and A.state["commands"] == []
     assert [f["request_id"] for f in svc.help.needs_you()] == [-TMDB]
+
+
+def test_no_imdb_id_is_added_by_tmdb_id(cx, show):
+    """Un an plus tard: TMDB has neither a TheTVDB nor an IMDb id, but Sonarr's tmdb: lookup finds it. Sonarr also
+    returns a show whose TheTVDB id merely equals the number; only the exact tmdbId match is used."""
+    M.SHOWS[TMDB]["imdb"] = None
+    A.state["lookup"][0]["imdbId"] = None
+    A.state["lookup"][0]["tmdbId"] = TMDB
+    A.state["lookup"].append({"title": "Shattered (2017)", "tvdbId": TMDB, "tmdbId": 73448, "imdbId": None, "year": 2017,
+                              "seasons": []})
+    c = client(cx)
+    assert c.get(f"/api/requests/tv/{TMDB}").json()["autoAdd"] == "possible"
+    r = ask(c)
+    assert r.status_code == 200 and r.json()["direct"]
+    [added] = A.state["added"]
+    assert added["tvdbId"] == TVDB

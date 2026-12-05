@@ -55,7 +55,7 @@ def series(request: Request, tvdbId: int | None = None):
 def lookup(request: Request, term: str):
     check(request, "sonarr")
     have = {s["tvdbId"]: s["id"] for s in state["series"]}
-    return [{**x, "id": have.get(x["tvdbId"])} for x in state["lookup"] if term == f"imdb:{x.get('imdbId')}"]
+    return [{**x, "id": have.get(x["tvdbId"])} for x in state["lookup"] if term in (f"imdb:{x.get('imdbId')}", f"tmdb:{x.get('tmdbId')}")]
 
 
 @app.post("/sonarr/api/v3/series")
