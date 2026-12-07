@@ -70,7 +70,31 @@
 .nt-btn--lg { height: 48px; padding: 0 24px; font-size: 15px; }
 .nt-btn:hover { filter: brightness(1.06); }
 
-.nt-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 16px 32px 28px; }
+.nt-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; padding: 16px 32px 28px; }
+
+/* ---------- removing: swipe a row away, or its x (Glenn's ask, Dec 7 2026) ---------- */
+.nt-row.is-removable { position: relative; touch-action: pan-y; transition: transform 0.2s ease, opacity 0.2s ease, height 0.22s ease,
+  padding 0.22s ease, margin 0.22s ease; }
+.nt-row.is-dragging { transition: none; cursor: grabbing; user-select: none; -webkit-user-select: none; }
+.nt-row.is-gone { pointer-events: none; overflow: hidden; }
+.nt-row.is-collapsing { padding-top: 0; padding-bottom: 0; margin-bottom: -8px; box-shadow: none; }
+.nt-del { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0;
+  border-radius: 50%; background: var(--surface-card); color: var(--ink-muted); box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-float);
+  cursor: pointer; opacity: 0; transition: opacity 0.15s; }
+.nt-row:hover .nt-del, .nt-del:focus-visible { opacity: 1; }
+.nt-del:hover { color: var(--ink); }
+.nt-del:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.nt-hint { margin: 10px 0 0; font-size: 12.5px; color: var(--ink-muted); }
+.nt-clear { margin-right: auto; height: 40px; padding: 0 6px; border: 0; background: none; color: var(--ink-muted); font: inherit; font-size: 14px;
+  font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.nt-clear:hover { color: var(--ink); }
+.nt-clear:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; border-radius: 8px; }
+.nt-undo { display: flex; align-items: center; gap: 12px; margin: 8px 32px 0; padding: 10px 10px 10px 18px; border-radius: 999px;
+  background: var(--surface-ink); color: var(--on-ink); font-size: 14px; animation: nt-undo-in 0.2s ease; }
+.nt-undo__t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-undo__btn { flex: none; height: 34px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--volt); color: var(--on-fill);
+  font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+@keyframes nt-undo-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .nt-empty { margin: 20px 0 8px; font-size: 15px; color: var(--ink-muted); }
 
 /* ---------- a pop-up for news that arrives while the person is on the site ---------- */
@@ -97,13 +121,17 @@
   html .nt-row .nt-btn { order: 4; margin-left: auto; }
   html .nt-foot { padding: 12px 20px calc(16px + env(safe-area-inset-bottom)); }
   html .nt-foot .nt-btn--lg { flex: 1 1 140px; }
+  html .nt-foot .nt-clear { flex: 1 1 100%; order: 2; margin: 0; height: 32px; }
+  html .nt-undo { margin: 8px 20px 0; }
+  html .nt-del { display: none; }   /* phones: swipe instead */
   html .nt-pop { right: 16px; left: 16px; width: auto; bottom: calc(var(--tabbar-space, 96px) + 8px); }
   html .nt-badge { top: 4px; right: 4px; }
   html .sd-bell { width: 48px; height: 48px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .nt-scrim, .nt-sheet, .nt-pop { transition: none; }
+  .nt-scrim, .nt-sheet, .nt-pop, .nt-row.is-removable { transition: none; }
+  .nt-undo { animation: none; }
   .nt-sheet { transform: none; }
 }
 

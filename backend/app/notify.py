@@ -68,6 +68,12 @@ CREATE TABLE IF NOT EXISTS notify_seen (
   seen_at INTEGER NOT NULL,
   PRIMARY KEY (id, reader)
 );
+CREATE TABLE IF NOT EXISTS notify_dismissed (
+  id INTEGER NOT NULL,
+  reader TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (id, reader)
+);
 CREATE TABLE IF NOT EXISTS notify_state (
   key TEXT PRIMARY KEY,
   state TEXT NOT NULL,
@@ -111,6 +117,9 @@ class Notifier:
         self.status = status or rs.RequestStatus(seerr, arr)
         self.backups = backups   # the nightly database copies (app/backup.py): a failed one is the admins' to sort out
         self.db.executescript(SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(notify_readers)")}
+        if "req_cleared" not in cols:   # when this admin swiped away "N new requests" (counted from then on)
+            self.db.execute("ALTER TABLE notify_readers ADD COLUMN req_cleared INTEGER")
         self.db.commit()
         self.last_error: str | None = None
         self.ticked_at: float = 0
@@ -138,6 +147,7 @@ class Notifier:
                                 "updated = ?, resolved_at = NULL WHERE id = ?",
                                 (kind, int(urgent), title, body, action, href, media, poster, now, nid))
                 self.db.execute("DELETE FROM notify_seen WHERE id = ?", (nid,))
+                self.db.execute("DELETE FROM notify_dismissed WHERE id = ?", (nid,))   # news again: it comes back
                 self.db.commit()
                 self._push(who, kind, title, body, href, key)
             return nid
@@ -161,6 +171,7 @@ class Notifier:
                 self.db.execute("UPDATE notifications SET title = ?, body = ?, action = NULL, resolved_at = ?, updated = ? WHERE id = ?",
                                 (title, body, now, now, row["id"]))
                 self.db.execute("DELETE FROM notify_seen WHERE id = ?", (row["id"],))
+                self.db.execute("DELETE FROM notify_dismissed WHERE id = ?", (row["id"],))
                 k = self.db.execute("SELECT kind, href FROM notifications WHERE id = ?", (row["id"],)).fetchone()
                 self._push(who, k["kind"], title, body, k["href"], key)
             else:
@@ -176,6 +187,7 @@ class Notifier:
             if row is None:
                 return False
             self.db.execute("DELETE FROM notify_seen WHERE id = ?", (row["id"],))
+            self.db.execute("DELETE FROM notify_dismissed WHERE id = ?", (row["id"],))
             self.db.execute("DELETE FROM notifications WHERE id = ?", (row["id"],))
             self.db.commit()
             return True
@@ -193,8 +205,8 @@ class Notifier:
         return out
 
     def _reader(self, reader: str) -> dict:
-        r = self.db.execute("SELECT last_seen, shown_at FROM notify_readers WHERE reader = ?", (reader,)).fetchone()
-        return dict(r) if r else {"last_seen": None, "shown_at": None}
+        r = self.db.execute("SELECT last_seen, shown_at, req_cleared FROM notify_readers WHERE reader = ?", (reader,)).fetchone()
+        return dict(r) if r else {"last_seen": None, "shown_at": None, "req_cleared": None}
 
     def last_seen(self, reader: str) -> int | None:
         return self._reader(reader)["last_seen"]
@@ -218,14 +230,17 @@ class Notifier:
         q = ",".join("?" * len(who))
         rows = self.db.execute(
             f"SELECT n.*, s.seen_at FROM notifications n LEFT JOIN notify_seen s ON s.id = n.id AND s.reader = ? "
+            f"LEFT JOIN notify_dismissed x ON x.id = n.id AND x.reader = ? "
             f"WHERE n.who IN ({q}) AND (n.updated > ? OR (n.urgent = 1 AND n.resolved_at IS NULL)) "
+            f"AND (x.id IS NULL OR (n.urgent = 1 AND n.resolved_at IS NULL)) "
             f"ORDER BY (n.urgent = 1 AND n.resolved_at IS NULL) DESC, n.updated DESC LIMIT ?",
-            [reader, *who, now - KEEP_DAYS * 86400, LIST_MAX]).fetchall()
+            [reader, reader, *who, now - KEEP_DAYS * 86400, LIST_MAX]).fetchall()
         items = [self._public(r) for r in rows]
         rd = self._reader(reader)
         since = rd["last_seen"]
         if p.is_admin:
-            extra = self._new_requests(since, now)
+            cleared = rd.get("req_cleared")
+            extra = self._new_requests(max(since or 0, cleared or 0) or None, now)
             if extra:
                 items.insert(sum(1 for x in items if x["pinned"]), extra)
         unseen = sum(1 for x in items if not x["seen"])
@@ -287,10 +302,54 @@ class Notifier:
             self.db.commit()
         return len(target)
 
+    def dismiss(self, p, ids: list[int] | None = None, requests: bool = False, clear_all: bool = False,
+                now: float | None = None) -> int:
+        """Swiped away (or Clear all): gone from this person's list, and counted as seen. Open urgent ones (Needs
+        action) can not be dismissed: they stay until sorted out. A dismissed one comes back only if it changes
+        (post/resolve with new words). `requests`: the admins' counted "N new requests" line, from now on."""
+        now = int(now or time.time())
+        reader = reader_of(p)
+        who = self.audiences(p)
+        if not who:
+            return 0
+        q = ",".join("?" * len(who))
+        open_urgent = "(urgent = 1 AND resolved_at IS NULL)"
+        with self.store.lock:
+            if clear_all:
+                rows = self.db.execute(f"SELECT id FROM notifications WHERE who IN ({q}) AND NOT {open_urgent}", who).fetchall()
+                requests = requests or p.is_admin
+            else:
+                wanted = [int(i) for i in (ids or [])][:200]
+                rows = self.db.execute(
+                    f"SELECT id FROM notifications WHERE who IN ({q}) AND NOT {open_urgent} AND id IN ({','.join('?' * len(wanted))})",
+                    [*who, *wanted]).fetchall() if wanted else []
+            target = [int(r["id"]) for r in rows]
+            self.db.executemany("INSERT OR IGNORE INTO notify_dismissed (id, reader, at) VALUES (?, ?, ?)", [(i, reader, now) for i in target])
+            self.db.executemany("INSERT OR IGNORE INTO notify_seen (id, reader, seen_at) VALUES (?, ?, ?)", [(i, reader, now) for i in target])
+            if requests and p.is_admin:
+                self._touch(reader, "req_cleared", now)
+            self.db.commit()
+        return len(target) + (1 if requests and p.is_admin else 0)
+
+    def undismiss(self, p, ids: list[int] | None = None, requests_at: int | None = None) -> int:
+        """Undo a swipe: puts those back (seen marks stay)."""
+        reader = reader_of(p)
+        wanted = [int(i) for i in (ids or [])][:200]
+        with self.store.lock:
+            n = 0
+            if wanted:
+                n = self.db.execute(f"DELETE FROM notify_dismissed WHERE reader = ? AND id IN ({','.join('?' * len(wanted))})",
+                                    [reader, *wanted]).rowcount
+            if requests_at is not None and p.is_admin:
+                self.db.execute("UPDATE notify_readers SET req_cleared = ? WHERE reader = ?", (int(requests_at) or None, reader))
+            self.db.commit()
+        return n
+
     def prune(self, now: float | None = None) -> None:
         cut = int(now or time.time()) - PRUNE_DAYS * 86400
         with self.store.lock:
             self.db.execute("DELETE FROM notify_seen WHERE id IN (SELECT id FROM notifications WHERE updated < ? AND (urgent = 0 OR resolved_at IS NOT NULL))", (cut,))
+            self.db.execute("DELETE FROM notify_dismissed WHERE id IN (SELECT id FROM notifications WHERE updated < ? AND (urgent = 0 OR resolved_at IS NOT NULL))", (cut,))
             self.db.execute("DELETE FROM notifications WHERE updated < ? AND (urgent = 0 OR resolved_at IS NOT NULL)", (cut,))
             self.db.execute("DELETE FROM notify_state WHERE at < ?", (cut,))
             self.db.commit()
@@ -705,6 +764,7 @@ def _stamp(v: Any) -> float:
 # ---------- sample mode (no Plex server added yet): made-up notifications, kept in memory only ----------
 _sample_seen: dict[str, set] = {}
 _sample_shown: dict[str, int] = {}
+_sample_gone: dict[str, set] = {}
 
 
 def sample_items(p, now: float | None = None) -> dict:
@@ -731,8 +791,9 @@ def sample_items(p, now: float | None = None) -> dict:
             (14, "cleanup", False, "4 titles are due for removal", "Nobody has started them. Review only is on, so nothing is removed yet.",
              "Open Cleanup", "#/cleanup", None, None, now - 8 * 3600),
         ] + rows[1:3]
+    gone = _sample_gone.setdefault(reader, set())
     items = [{"id": i, "kind": k, "title": t, "body": b, "action": a, "href": h, "media": m, "poster": po, "at": at, "urgent": u,
-              "pinned": u, "resolved": False, "seen": i in seen} for i, k, u, t, b, a, h, m, po, at in rows]
+              "pinned": u, "resolved": False, "seen": i in seen} for i, k, u, t, b, a, h, m, po, at in rows if u or i not in gone]
     unseen = sum(1 for x in items if not x["seen"])
     pinned = sum(1 for x in items if x["pinned"])
     shown = _sample_shown.get(reader)
@@ -742,6 +803,17 @@ def sample_items(p, now: float | None = None) -> dict:
 
 class SeenIn(BaseModel):
     ids: list[int] | None = Field(default=None, max_length=200)
+
+
+class DismissIn(BaseModel):
+    ids: list[int] | None = Field(default=None, max_length=200)
+    requests: bool = False      # the admins' "N new requests" line
+    all: bool = False           # Clear all (everything but Needs action)
+
+
+class UndoIn(BaseModel):
+    ids: list[int] | None = Field(default=None, max_length=200)
+    requests_at: int | None = None   # the admin's earlier req_cleared (0: none), to put "N new requests" back
 
 
 def make_router(notifier: Notifier, me: Callable[[Request], Any], is_sample: Callable[[], bool] = lambda: False) -> APIRouter:
@@ -763,6 +835,31 @@ def make_router(notifier: Notifier, me: Callable[[Request], Any], is_sample: Cal
             return {"ok": True, "seen": len(ids)}
         n = notifier.mark_seen(p, body.ids)
         return {"ok": True, "seen": n}
+
+    @r.post("/dismiss")
+    def dismiss(body: DismissIn, request: Request):
+        """Swipe away some (ids), the "N new requests" line (requests) or everything but Needs action (all)."""
+        p = me(request)
+        if is_sample():
+            items = sample_items(p)["items"]
+            ids = [x["id"] for x in items if not x["pinned"]] if body.all else [i for i in (body.ids or []) if
+                                                                              any(x["id"] == i and not x["pinned"] for x in items)]
+            _sample_gone.setdefault(reader_of(p), set()).update(ids)
+            _sample_seen.setdefault(reader_of(p), set()).update(ids)
+            return {"ok": True, "dismissed": len(ids), "requests_at": 0}
+        before = notifier._reader(reader_of(p)).get("req_cleared") or 0
+        n = notifier.dismiss(p, body.ids, requests=body.requests, clear_all=body.all)
+        return {"ok": True, "dismissed": n, "requests_at": before}
+
+    @r.post("/undismiss")
+    def undismiss(body: UndoIn, request: Request):
+        """Undo a swipe."""
+        p = me(request)
+        if is_sample():
+            _sample_gone.setdefault(reader_of(p), set()).difference_update(body.ids or [])
+            return {"ok": True}
+        notifier.undismiss(p, body.ids, body.requests_at)
+        return {"ok": True}
 
     @r.post("/shown")
     def shown(request: Request):

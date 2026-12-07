@@ -16,6 +16,11 @@
 
    Hrefs: "#/..." are page addresses; "settings:<view>" opens that Settings section (admins).
 
+   Removing (Glenn's ask, Dec 7 2026): swipe a row left or right to remove it (phones and touch screens), or use its
+   small x (computers, on hover or keyboard focus). "Removed. Undo" shows for a few seconds. "Clear all" in the footer
+   removes everything except Needs action, which stays until it is sorted out. A removed one comes back only if it
+   changes (for example a request that was "started downloading" becomes "is ready").
+
    window.gsNotify = { open(), refresh() } */
 (function () {
   'use strict';
@@ -32,6 +37,8 @@
     if (gear) { bell = el('button', { type: 'button', class: 'sd-gear sd-bell', id: 'bell', 'aria-label': 'Notifications', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', hidden: true }); gear.parentNode.insertBefore(bell, gear); }
   }
   var root = null, panel = null;
+  var undo = null;           // { label, ids, requests, requests_at, timer } while "Removed. Undo" shows
+  var coarse = window.matchMedia ? window.matchMedia('(pointer: coarse)').matches : false;
 
   var svgNS = 'http://www.w3.org/2000/svg';
   var PATHS = {
@@ -207,13 +214,134 @@
 
   function row(x) {
     var btn = x.action ? el('button', { type: 'button', class: 'nt-btn' + (x.pinned ? ' nt-btn--accent' : ''), text: x.action, onclick: function () { go(x); } }) : null;
-    return el('li', { class: 'nt-row' + (x.pinned ? ' is-pinned' : '') + (x.seen ? ' is-seen' : '') + (x.resolved ? ' is-resolved' : '') },
+    var li = el('li', { class: 'nt-row' + (x.pinned ? ' is-pinned' : ' is-removable') + (x.seen ? ' is-seen' : '') + (x.resolved ? ' is-resolved' : '') },
       art(x),
       el('span', { class: 'nt-row__text' },
         el('b', { class: 'nt-row__title', text: x.title }),
         x.body ? el('span', { class: 'nt-row__body', text: x.body }) : null),
       el('span', { class: 'nt-row__when', text: shortWhen(x.at) }),
       btn);
+    if (!x.pinned) {
+      li.appendChild(el('button', { type: 'button', class: 'nt-del', 'aria-label': 'Remove: ' + x.title, title: 'Remove',
+        onclick: function () { removeRow(x, li, 1); } }, icon('close', 14)));
+      swipe(li, x);
+    }
+    return li;
+  }
+
+  // ---------- removing: swipe a row away, or its x ----------
+  function swipe(li, x) {
+    var sx = null, sy = 0, st = 0, dx = 0, mode = null, pid = null;
+    li.addEventListener('pointerdown', function (e) {
+      if (e.button > 0 || (e.target.closest && e.target.closest('button'))) return;
+      sx = e.clientX; sy = e.clientY; st = Date.now(); dx = 0; mode = null; pid = e.pointerId;
+    });
+    li.addEventListener('pointermove', function (e) {
+      if (sx == null || e.pointerId !== pid) return;
+      var mx = e.clientX - sx, my = e.clientY - sy;
+      if (!mode) {
+        if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+        mode = Math.abs(mx) > Math.abs(my) * 1.2 ? 'x' : 'y';   // mostly up/down: leave it to the list's scrolling
+        if (mode === 'x') { try { li.setPointerCapture(pid); } catch (er) { /* ignore */ } li.classList.add('is-dragging'); }
+      }
+      if (mode !== 'x') return;
+      dx = mx;
+      li.style.transform = 'translateX(' + dx + 'px)';
+      li.style.opacity = String(Math.max(0.25, 1 - Math.abs(dx) / (li.offsetWidth * 0.9)));
+    });
+    function end() {
+      if (sx == null) return;
+      var was = mode, fast = Math.abs(dx) > 60 && Date.now() - st < 250;
+      sx = null; mode = null;
+      if (was !== 'x') return;
+      li.classList.remove('is-dragging');
+      if (Math.abs(dx) > li.offsetWidth * 0.35 || fast) removeRow(x, li, dx < 0 ? -1 : 1);
+      else { li.style.transform = ''; li.style.opacity = ''; }
+    }
+    li.addEventListener('pointerup', end);
+    li.addEventListener('pointercancel', function () { if (mode === 'x') { dx = 0; } end(); });
+  }
+
+  function removeRow(x, li, dir) {
+    if (li.classList.contains('is-gone')) return;
+    li.classList.add('is-gone');
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    li.style.height = li.offsetHeight + 'px';
+    li.style.transform = 'translateX(' + (dir < 0 ? '-' : '') + '110%)';
+    li.style.opacity = '0';
+    setTimeout(function () { li.classList.add('is-collapsing'); li.style.height = '0px'; }, reduce ? 0 : 180);
+    setTimeout(function () { forget([x], x.title); }, reduce ? 0 : 420);
+  }
+
+  // Takes them out of this tab's list at once, tells the server, and offers Undo.
+  function forget(list, label) {
+    var ids = [], requests = false;
+    list.forEach(function (x) { if (typeof x.id === 'number') ids.push(x.id); else if (x.id === 'new-requests') requests = true; });
+    var gone = {};
+    list.forEach(function (x) { gone[x.id] = 1; });
+    var before = state.items;
+    state.items = before.filter(function (x) { return !gone[x.id]; });
+    state.unseen = state.items.filter(function (x) { return !x.seen; }).length;
+    state.pinned = state.items.filter(function (x) { return x.pinned; }).length;
+    paintBell();
+    if (open) paint();
+    var u = { label: label, ids: ids, requests: requests, requests_at: null, timer: null, items: list };
+    U.api('POST', '/api/notifications/dismiss', { ids: ids, requests: requests }).then(function (r) {
+      u.requests_at = r && typeof r.requests_at === 'number' ? r.requests_at : 0;
+    }).catch(function () { U.toast('Could not remove that. Try again.', 'error'); load(false); });
+    showUndo(u);
+  }
+
+  function clearAll() {
+    var list = state.items.filter(function (x) { return !x.pinned; });
+    if (!list.length) return;
+    var gone = {};
+    list.forEach(function (x) { gone[x.id] = 1; });
+    state.items = state.items.filter(function (x) { return !gone[x.id]; });
+    state.unseen = state.items.filter(function (x) { return !x.seen; }).length;
+    paintBell();
+    if (open) paint();
+    var u = { label: list.length + (list.length === 1 ? ' notification' : ' notifications'), ids: list.filter(function (x) { return typeof x.id === 'number'; }).map(function (x) { return x.id; }),
+      requests: list.some(function (x) { return x.id === 'new-requests'; }), requests_at: null, timer: null, items: list };
+    U.api('POST', '/api/notifications/dismiss', { all: true }).then(function (r) {
+      u.requests_at = r && typeof r.requests_at === 'number' ? r.requests_at : 0;
+    }).catch(function () { U.toast('Could not clear them. Try again.', 'error'); load(false); });
+    showUndo(u);
+  }
+
+  function showUndo(u) {
+    if (undo && undo.timer) clearTimeout(undo.timer);
+    undo = u;
+    u.timer = setTimeout(function () { if (undo === u) { undo = null; if (open) paintUndo(); } }, 5000);
+    if (open) paintUndo(); else U.toast('Removed.');
+  }
+  function doUndo() {
+    var u = undo;
+    if (!u) return;
+    clearTimeout(u.timer);
+    undo = null;
+    var body = { ids: u.ids };
+    if (u.requests) body.requests_at = u.requests_at == null ? 0 : u.requests_at;
+    U.api('POST', '/api/notifications/undismiss', body).catch(function () { /* the reload shows what is true */ }).then(function () { return load(false); });
+    // put them back right away; the reload confirms
+    var have = {};
+    state.items.forEach(function (x) { have[x.id] = 1; });
+    state.items = state.items.concat(u.items.filter(function (x) { return !have[x.id]; }))
+      .sort(function (a, b) { return (b.pinned - a.pinned) || (b.at - a.at); });
+    state.unseen = state.items.filter(function (x) { return !x.seen; }).length;
+    paintBell();
+    if (open) paint();
+  }
+  function paintUndo() {
+    if (!panel) return;
+    var old = panel.querySelector('.nt-undo');
+    if (old) old.remove();
+    if (!undo) return;
+    var bar = el('div', { class: 'nt-undo', role: 'status' },
+      el('span', { class: 'nt-undo__t', text: 'Removed ' + (undo.label.length > 48 ? undo.label.slice(0, 47) + '\u2026' : undo.label) + '.' }),
+      el('button', { type: 'button', class: 'nt-undo__btn', text: 'Undo', onclick: doUndo }));
+    var foot = panel.querySelector('.nt-foot');
+    panel.insertBefore(bar, foot);
   }
 
   function section(name, items, note) {
@@ -244,15 +372,19 @@
     var body = el('div', { class: 'nt-body' },
       pushStrip(),
       section('Needs action', pinned, 'Stays here until it is sorted out'),
+      (fresh.length || older.length) && coarse ? el('p', { class: 'nt-hint', text: 'Swipe a notification left or right to remove it.' }) : null,
       section('New', fresh),
       section('Earlier', older),
       items.length ? null : el('p', { class: 'nt-empty', text: 'When something you asked for starts downloading or is ready, it shows up here.' }));
-    var foot = el('footer', { class: 'nt-foot' },
+    var clearBtn = fresh.length || older.length
+      ? el('button', { type: 'button', class: 'nt-clear', text: 'Clear all', title: 'Remove everything except Needs action', onclick: clearAll }) : null;
+    var foot = el('footer', { class: 'nt-foot' }, clearBtn,
       fresh.length || pinned.some(function (x) { return !x.seen; })
         ? [el('button', { type: 'button', class: 'nt-btn nt-btn--lg', text: 'Remind me next time', onclick: function () { hide(false); } }),
            el('button', { type: 'button', class: 'nt-btn nt-btn--lg nt-btn--accent', text: 'Mark all as seen', onclick: seeAll })]
         : el('button', { type: 'button', class: 'nt-btn nt-btn--lg', text: 'Close', onclick: function () { hide(false); } }));
     panel.replaceChildren(el('div', { class: 'gs-sheet__grab', 'aria-hidden': 'true' }), head, body, foot);
+    paintUndo();
   }
 
   // Phone & computer alerts (push.js): one line at the top of the sheet saying whether this device gets them.

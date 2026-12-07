@@ -268,3 +268,40 @@ def test_an_old_request_that_just_arrived_before_it_was_ever_seen_is_still_told(
     tick(n)
     assert [x["title"] for x in n.items_for(principal("2001"))["items"]] == ["Inception is ready"]
     assert [x["title"] for x in n.items_for(principal("3003"))["items"]] == ["Inception is ready"]
+
+
+def test_swipe_away_hides_it_for_this_person_only_until_it_changes(env):
+    from app.notify import ADMINS, make_router
+    store, d, svc = env
+    n = notifier(env)
+    a1 = n.post("plex:2001", "req:1", "started", "Dune started downloading")
+    n.post("plex:2001", "req:2", "ready", "Heat is ready")
+    n.post("plex:2001", "billing:payment", "billing", "Your payment did not go through", urgent=True)
+    n.post("plex:2002", "req:9", "ready", "Theirs")
+    who = {"p": principal("2001")}
+    a = FastAPI()
+    a.include_router(make_router(n, lambda request: who["p"]))
+    c = TestClient(a)
+    theirs = store.db.execute("SELECT id FROM notifications WHERE title = 'Theirs'").fetchone()["id"]
+    urgent = store.db.execute("SELECT id FROM notifications WHERE key = 'billing:payment'").fetchone()["id"]
+    assert c.post("/api/notifications/dismiss", json={"ids": [theirs, urgent]}).json()["dismissed"] == 0  # not theirs; pinned stays
+    assert c.post("/api/notifications/dismiss", json={"ids": [a1]}).json()["dismissed"] == 1
+    titles = [x["title"] for x in c.get("/api/notifications").json()["items"]]
+    assert "Dune started downloading" not in titles and "Heat is ready" in titles and "Your payment did not go through" in titles
+    assert c.post("/api/notifications/undismiss", json={"ids": [a1]}).json()["ok"]
+    assert "Dune started downloading" in [x["title"] for x in c.get("/api/notifications").json()["items"]]
+    c.post("/api/notifications/dismiss", json={"ids": [a1]})
+    n.post("plex:2001", "req:1", "ready", "Dune is ready")                       # it changed: news again
+    got = {x["title"]: x for x in c.get("/api/notifications").json()["items"]}
+    assert "Dune is ready" in got and not got["Dune is ready"]["seen"]
+    # Clear all: everything but Needs action
+    assert c.post("/api/notifications/dismiss", json={"all": True}).json()["dismissed"] == 2
+    body = c.get("/api/notifications").json()
+    assert [x["title"] for x in body["items"]] == ["Your payment did not go through"] and body["pinned"] == 1
+    # admins: one admin's swipe is not another's
+    n.post(ADMINS, "server:1", "server", "Atlas was down for 3 minutes")
+    b1, b2 = principal("cluster", role="admin"), principal("other", role="admin")
+    sid = store.db.execute("SELECT id FROM notifications WHERE key = 'server:1'").fetchone()["id"]
+    assert n.dismiss(b1, [sid]) == 1
+    assert not any(x["id"] == sid for x in n.items_for(b1)["items"])
+    assert any(x["id"] == sid for x in n.items_for(b2)["items"])
