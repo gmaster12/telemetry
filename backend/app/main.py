@@ -1922,6 +1922,7 @@ class PushSubIn(BaseModel):
     p256dh: str = Field(min_length=20, max_length=200)
     auth: str = Field(min_length=10, max_length=100)
     device: str | None = Field(default=None, max_length=200)
+    silent: bool = False   # background keepalive (push.js, re-tells us on each visit): not a user action, don't log it
 
 
 class PushOffIn(BaseModel):
@@ -1955,7 +1956,8 @@ def push_subscribe(body: PushSubIn, request: Request):
         push.subscribe(p.kind, p.subject, body.endpoint, body.p256dh, body.auth, body.device)
     except ValueError as e:
         raise HTTPException(400, str(e))
-    activity.record(request, p, "change", "Turned on phone & computer alerts", body.device)
+    if not body.silent:
+        activity.record(request, p, "change", "Turned on phone & computer alerts", body.device)
     return {"ok": True}
 
 

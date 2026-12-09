@@ -259,12 +259,14 @@
     return currentSub().then(function (s) { return s ? 'on' : 'off'; });
   }
   // A device that is already on: tell the site again on each visit, so a renewed or moved subscription stays known.
+  // silent: true so the backend doesn't log this as "Turned on phone & computer alerts" (it's a routine keepalive,
+  // not something the person did on this visit).
   if (supported) {
     setTimeout(function () {
       currentSub().then(function (sub) {
         if (!sub) return;
         var j = sub.toJSON();
-        U.api('POST', '/api/push/subscribe', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, device: deviceName() }).catch(function () {});
+        U.api('POST', '/api/push/subscribe', { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, device: deviceName(), silent: true }).catch(function () {});
       });
     }, 4000);
   }

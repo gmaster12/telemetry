@@ -159,6 +159,23 @@ def test_service_worker_is_public_and_never_cached(app):
     assert r.status_code == 200 and r.headers["cache-control"] == "no-cache" and r.headers["service-worker-allowed"] == "/"
 
 
+def test_silent_subscribe_does_not_log_but_normal_subscribe_does(app):
+    """push.js's background keepalive sends silent: true on every visit; that must not spam the activity log
+    as if the person just turned alerts on. An explicit (non-silent) call still logs."""
+    M = app
+    amy = client(M, "2001", "amy@x.com")
+    _, s = sub_body("amy")
+    logged = lambda: [r["label"] for r in M.store.db.execute(
+        "SELECT label FROM activity_log WHERE who_id = '2001' AND label = 'Turned on phone & computer alerts'")]
+    assert amy.post("/api/push/subscribe", json={**s, "silent": True}, headers=H).status_code == 200
+    assert logged() == []
+    assert amy.post("/api/push/subscribe", json=s, headers=H).status_code == 200   # explicit turnOn(): no silent flag
+    assert logged() == ["Turned on phone & computer alerts"]
+    # a later silent keepalive of the same already-known device still doesn't add another log line
+    assert amy.post("/api/push/subscribe", json={**s, "silent": True}, headers=H).status_code == 200
+    assert logged() == ["Turned on phone & computer alerts"]
+
+
 # ---------- issue replies for the member who reported it ----------
 class FakeSeerr:
     def __init__(self):
