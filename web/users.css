@@ -101,7 +101,7 @@
 
 /* viewing */
 .ur-bars { display: flex; align-items: flex-end; gap: 3px; height: 80px; }
-.ur-bars i { flex: 1; min-height: 3px; border-radius: 3px 3px 1px 1px; background: var(--volt); }
+.ur-bars i { flex: 1; min-height: 3px; border-radius: 3px 3px 1px 1px; background: var(--periwinkle); }
 .ur-bars i.is-zero { background: var(--surface-slate); opacity: .5; }
 .ur-habits { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px; margin-top: 16px; }
 .ur-toplist, .ur-devs { list-style: none; margin: 0; padding: 0; }
@@ -150,6 +150,81 @@
 .ur-acts--denied .ur-acts__ico { background: var(--tint-rose); color: var(--on-fill); }
 .ur-acts__t { min-width: 0; } .ur-acts__t b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ur-acts__dev { font-size: 12px; color: var(--ink-muted); white-space: nowrap; }
+
+/* Glenn's pick 03, Dec 11 2026: two cards. A rail for the person, a wide Watching card for what they watch. */
+.ur-p3 { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: var(--space-4); align-items: start; }
+.ur-num { font-variant-numeric: tabular-nums; }
+.ur-muted { color: var(--ink-muted); }
+.ur-tag--sm { height: 20px; padding: 0 8px; font-size: 11px; }
+.ur-btn-sm { min-height: 34px; height: 34px; padding: 0 13px; font-size: 13px; gap: 6px; }
+.ur-link { align-self: flex-start; padding: 4px 0; border: 0; background: none; color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.ur-link:hover { text-decoration: underline; }
+.ur-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.ur-sec { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--hairline); min-width: 0; }
+.ur-sec__head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.ur-sec__head .ur-eyebrow { margin: 0; }
+.ur-sec__note { font-size: 12px; color: var(--ink-muted); text-align: right; }
+
+/* the rail */
+.ur-rail { padding: 22px; }
+.ur-rail__top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.ur-rail .ur-who__name { margin: 14px 0 10px; font-size: 34px; line-height: 40px; }
+.ur-kv { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px 12px; margin: 16px 0 0; font-size: 13px; line-height: 18px; }
+.ur-kv dt { color: var(--ink-muted); }
+.ur-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
+.ur-srvchips { display: flex; flex-wrap: wrap; gap: 4px; }
+.ur-kv .ur-id { height: 22px; font-size: 12px; }
+.ur-rail__acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.ur-rail .ur-bill { gap: 8px; }
+.ur-rail .gp-sub { padding: 14px 16px; border-radius: 18px; }
+.ur-paid-hidden .gp-paid { display: none; }
+.ur-sec--bill .ur-btn-sm { margin-top: 10px; }
+.ur-charges li { grid-template-columns: 92px minmax(0, 1fr) auto auto; gap: 8px; padding: 7px 0; }
+.ur-charges__what .ur-tag { max-width: 100%; }
+.ur-charges__what { display: flex; }
+.ur-charges__ok { font-size: 12px; color: var(--ink-muted); white-space: nowrap; }
+.ur-charges li:first-child { border-top: 0; }
+.ur-rail .ur-devs li { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 0; }
+.ur-devs__n { color: var(--ink-muted); font-size: 12px; white-space: nowrap; }
+.ur-devs__n b { display: inline; color: var(--ink); font-size: 13px; }
+.ur-rail .ur-acts { max-height: 320px; }
+.ur-rail .ur-acts li { grid-template-columns: 28px minmax(0, 1fr); gap: 10px; }
+.ur-rail .ur-acts__ico { width: 28px; height: 28px; }
+
+/* the Watching card */
+.ur-main { padding: 22px 24px; container-type: inline-size; }
+.ur-main__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.ur-stats { display: flex; flex-wrap: wrap; row-gap: 10px; }
+.ur-stat { display: flex; flex-direction: column; }
+.ur-stat + .ur-stat { margin-left: 18px; padding-left: 18px; border-left: 1px solid var(--hairline); }
+.ur-stat b { font-size: 28px; line-height: 32px; font-weight: 300; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ur-stat span { font-size: 12px; color: var(--ink-muted); }
+.ur-main .ur-habits { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 28px; margin-top: 20px; }
+.ur-chart { position: relative; }
+.ur-chart__max { position: absolute; right: 0; top: -22px; font-size: 11px; color: var(--ink-muted); }
+.ur-main .ur-bars { height: 96px; border-top: 1px dashed var(--hairline); padding-top: 2px; }
+.ur-ticks { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--ink-muted); }
+.ur-main .ur-sec { margin-top: 22px; }
+@container (max-width: 760px) {
+  .ur-main .ur-table th:nth-child(3), .ur-main .ur-table td:nth-child(3) { display: none; }
+  .ur-main .ur-habits { grid-template-columns: minmax(0, 1fr); }
+  .ur-main .ur-table th, .ur-main .ur-table td { padding-left: 8px; padding-right: 8px; }
+  .ur-main .ur-play { min-width: 160px; gap: 10px; }
+  .ur-main .ur-prog { width: 64px; }
+}
+
+/* below ~1600px the profile column gets too narrow for two cards side by side: the rail goes on top, its parts in columns */
+@media (max-width: 1600px) {
+  .ur-p3 { grid-template-columns: minmax(0, 1fr); }
+  .ur-rail { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); column-gap: 28px; align-items: start; }
+  .ur-rail__who, .ur-rail__acts { grid-column: 1 / -1; }
+}
+@media (max-width: 760px) {
+  .ur-rail { display: block; }
+  .ur-stat + .ur-stat { margin-left: 12px; padding-left: 12px; }
+  .ur-stat b { font-size: 24px; }
+  .ur-charges li { grid-template-columns: 1fr auto auto; }
+}
 
 /* narrower screens: the person's cards stack, then the panes */
 @media (max-width: 1500px) {

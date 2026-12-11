@@ -1,8 +1,8 @@
 /* Greystar Telemetry: Users page (admins only, #/users and #/users/<id>; Glenn's pick 2 "Three panes", Nov 29 2026).
    Left: every server with how many people are on it. Middle: the people on the chosen server, newest player first,
-   with search and billing filters. Right: everything about the chosen person: who they are, their Stripe
-   subscription and charges (with the paid-by-hand control from people.js), viewing habits, play history, what they
-   requested and what they did on this site. Phones: one pane at a time, with a way back.
+   with search and billing filters. Right: everything about the chosen person in two cards (Glenn's pick 03, Dec 11
+   2026): a rail with who they are, Stripe billing and charges (paid-by-hand control from people.js), devices and site
+   activity; and a Watching card with totals, the 30-day chart, most watched, play history and requests. Phones: one pane at a time, with a way back.
    Data: GET /api/users (list), /api/users/{id}/profile (one person), /api/users/{id}/history (paging). */
 (function () {
   'use strict';
@@ -206,11 +206,6 @@
   }
 
   // ---------- one person ----------
-  function card(title, note, body, extra) {
-    return el('div', { class: 'ur-card' + (extra ? ' ' + extra : '') },
-      el('div', { class: 'ur-card__head' }, el('h3', { class: 'ur-card__title', text: title }), note ? el('p', { class: 'ur-card__note' }, note) : null),
-      body);
-  }
   function openProfile(id) {
     var mine = ++profSeq;
     if (!id) { profEl.replaceChildren(emptyProfile()); return; }
@@ -223,87 +218,136 @@
       profEl.replaceChildren(el('div', { class: 'ur-card' }, el('p', { class: 'st-msg st-msg--error', role: 'alert', text: 'Could not load this person: ' + e.message })));
     });
   }
+  // Glenn's pick 03 "Person rail + activity feed", Dec 11 2026: six cards became two. The narrow left rail is the
+  // person (who they are, Stripe billing and charges, devices, what they did on this site, the buttons); the wide
+  // right card is everything they watch (totals, 30-day chart, most watched, play history, requests).
+  // The paid-by-hand form hides behind "Record manual payment" while Stripe says they are paying.
   function paintProfile(p) {
     var u = p.user || {}, w = p.watch || {}, b = p.billing || {};
     document.title = (u.name || 'User') + ' · Users · Greystar Telemetry';
     var back = el('button', { type: 'button', class: 'rq-btn ur-back', onclick: function () { if (history.length > 1) history.back(); else window.gsUI.go('#/users'); } },
       icon('left', 16), 'All users');
-    var chips = el('div', { class: 'ur-ids' });
-    if (u.username && u.username !== u.name) chips.appendChild(el('span', { class: 'ur-id', text: '@' + u.username }));
-    if (u.email) chips.appendChild(el('span', { class: 'ur-id', text: u.email }));
-    chips.appendChild(el('span', { class: 'ur-id', text: (u.emby ? 'Member ID ' : 'Plex ID ') + u.id }));
-    (u.servers || []).forEach(function (s) { chips.appendChild(el('span', { class: 'ur-id ur-id--srv', text: s })); });
-    if (u.admin) chips.appendChild(el('span', { class: 'ur-tag ur-tag--ok', text: 'Administrator' }));
-    if (u.owner) chips.appendChild(el('span', { class: 'ur-tag ur-tag--none', text: 'Server owner' }));
-    if (u.emby) chips.appendChild(el('span', { class: 'ur-tag ur-tag--none', text: 'Emby member' }));
-    if (u.disabled) chips.appendChild(el('span', { class: 'ur-tag ur-tag--off', text: 'Access off' }));
-    var since = [u.first_seen ? 'First seen ' + day(u.first_seen) : null, u.last_login ? 'last signed in ' + stamp(u.last_login) : 'never signed in to this site'].filter(Boolean).join(' · ');
-    var sub = (b.subscriptions || [])[0];
-    var money1 = sub ? money(sub.amount, sub.currency) : null;
-    var per = sub && sub.interval ? (sub.interval_count > 1 ? 'every ' + sub.interval_count + ' ' + sub.interval + 's' : 'a ' + sub.interval) : '';
-    var pill = function (n, l) { return el('div', { class: 'ur-pill' }, el('b', { text: n }), el('span', { text: l })); };
-    var head = el('div', { class: 'ur-card ur-head' },
-      el('div', { class: 'ur-head__top' }, back,
-        el('div', { class: 'ur-head__acts' },
-          el('a', { class: 'rq-btn', href: '#/activity' }, icon('history', 16), 'Activity log'),
-          el('button', { type: 'button', class: 'rq-btn', onclick: function () {
-            if (window.stFocusUser) window.stFocusUser(u.id);
-            if (window.stOpenTab) window.stOpenTab('access');
-            if (window.sdOpenSettings) window.sdOpenSettings(true);
-          } }, icon('sliders', 16), 'Change access'))),
-      el('div', { class: 'ur-who' }, avatar(u.name, 84),
-        el('div', { class: 'ur-who__text' }, el('p', { class: 'ur-eyebrow', text: since }),
-          el('h2', { class: 'ur-who__name', id: 'ur-name', tabindex: '-1', text: u.name || u.username || 'Plex user' }), chips)),
-      el('div', { class: 'ur-pills' },
-        pill((w.plays || 0).toLocaleString(), 'Plays'),
-        pill(Math.round(w.hours || 0).toLocaleString() + 'h', 'Watched'),
-        pill(money1 || billOf({ billing_status: b.status || 'none', manual_paid_until: b.manual_paid && b.manual_paid.until })[0], money1 ? (per ? per.replace(/^a /, 'per ') : 'plan') : 'Billing'),
-        pill(String(p.requests_total || 0), p.requests_total === 1 ? 'Request' : 'Requests')));
+    var sec = function (title, note, body, extra) {
+      return el('section', { class: 'ur-sec' + (extra ? ' ' + extra : '') },
+        el('div', { class: 'ur-sec__head' }, el('h3', { class: 'ur-eyebrow', text: title }), note ? el('span', { class: 'ur-sec__note' }, note) : null), body);
+    };
+    var fact = function (k, v) { return v == null || v === '' ? null : [el('dt', { text: k }), el('dd', null, v)]; };
+    var flat = function (a) { return a.filter(Boolean).reduce(function (x, y) { return x.concat(y); }, []); };
 
-    // Billing: the same card as the old drawer (with Paid by hand), then the charges.
+    // ----- the rail: who -----
+    var sub = (b.subscriptions || [])[0];
+    var bill = billOf({ billing_status: b.status || (sub && sub.status) || 'none', manual_paid_until: b.manual_paid && b.manual_paid.until });
+    var paying = sub && (sub.status === 'active' || sub.status === 'trialing') && !sub.cancel_at_period_end && !sub.cancel_at;
+    var through = paying && sub.current_period_end ? ' · paid through ' + new Date(sub.current_period_end * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : '';
+    var tags = el('div', { class: 'ur-ids' }, el('span', { class: 'ur-tag ur-tag--' + bill[1], text: (bill[0] === 'Paying' ? 'Active' : bill[0]) + through }));
+    if (u.admin) tags.appendChild(el('span', { class: 'ur-tag ur-tag--info', text: 'Administrator' }));
+    if (u.owner) tags.appendChild(el('span', { class: 'ur-tag ur-tag--none', text: 'Server owner' }));
+    if (u.emby) tags.appendChild(el('span', { class: 'ur-tag ur-tag--none', text: 'Emby member' }));
+    if (u.disabled) tags.appendChild(el('span', { class: 'ur-tag ur-tag--off', text: 'Access off' }));
+    var srvs = (u.servers || []).length ? el('span', { class: 'ur-srvchips' }, u.servers.map(function (s) { return el('span', { class: 'ur-id ur-id--srv', text: s }); })) : el('span', { class: 'ur-muted', text: 'None listed' });
+    var facts = el('dl', { class: 'ur-kv' }, flat([
+      fact('Email', u.email || null),
+      u.username && u.username !== u.name ? fact('Username', '@' + u.username) : null,
+      fact(u.emby ? 'Member ID' : 'Plex ID', String(u.id)),
+      fact(u.servers && u.servers.length > 1 ? 'Servers' : 'Server', srvs),
+      fact('First seen', u.first_seen ? day(u.first_seen) : '—'),
+      fact('Last played', w.last_play ? stamp(w.last_play) : 'Never'),
+      fact('Site sign-in', u.last_login ? stamp(u.last_login) : el('span', { class: 'ur-muted', text: 'Never' })),
+      fact('Requests', String(p.requests_total || 0))
+    ]));
+    var who = el('div', { class: 'ur-rail__who' },
+      el('div', { class: 'ur-rail__top' }, back, avatar(u.name, 72)),
+      el('h2', { class: 'ur-who__name', id: 'ur-name', tabindex: '-1', text: u.name || u.username || 'Plex user' }),
+      tags, facts);
+
+    // ----- the rail: billing -----
     var billBody = el('div', { class: 'ur-bill' });
-    if (window.gsPeople && window.gsPeople.adminSubscriptionCard) billBody.appendChild(window.gsPeople.adminSubscriptionCard(b, u.id));
+    var subWrap = window.gsPeople && window.gsPeople.adminSubscriptionCard ? window.gsPeople.adminSubscriptionCard(b, u.id) : null;
+    var manualOpen = !paying || !!(b.manual_paid && b.manual_paid.until);   // behind, canceled, no billing, or already marked: show it
+    if (subWrap) { if (!manualOpen) subWrap.classList.add('ur-paid-hidden'); billBody.appendChild(subWrap); }
     var ch = p.charges || [];
     if (ch.length) {
+      var failed = ch.filter(function (c) { return c.status === 'failed'; }).length;
       var chList = el('ul', { class: 'ur-charges', 'aria-label': 'Recent charges' }, ch.map(function (c, i) {
-        var tone = c.status === 'succeeded' ? 'ok' : c.status === 'failed' ? 'off' : 'warn';
+        var older = ch.slice(i + 1).filter(function (x) { return x.status === 'succeeded'; })[0];
+        var changed = c.status === 'succeeded' && older && older.amount !== c.amount && older.currency === c.currency;
         var word = { succeeded: 'Paid', failed: 'Failed', pending: 'Pending', refunded: 'Refunded' }[c.status] || c.status;
-        return el('li', null, el('span', { class: 'ur-mono', text: day(c.created) }), el('span', { class: 'ur-charges__what', text: c.description || 'Charge' }),
-          el('b', { text: money(c.amount, c.currency) }), el('span', { class: 'ur-tag ur-tag--' + tone, text: word }));
+        var tone = c.status === 'succeeded' ? '' : c.status === 'failed' ? 'off' : 'warn';
+        return el('li', null, el('span', { class: 'ur-num', text: day(c.created) }),
+          el('span', { class: 'ur-charges__what' }, changed ? el('span', { class: 'ur-tag ur-tag--warn ur-tag--sm', text: 'was ' + money(older.amount, older.currency) }) : null),
+          el('b', { text: money(c.amount, c.currency) }),
+          tone ? el('span', { class: 'ur-tag ur-tag--sm ur-tag--' + tone, text: word }) : el('span', { class: 'ur-charges__ok', title: word, 'aria-label': word, text: '✓' }));
       }));
       billBody.appendChild(chList);
-      if (ch.length > 5) {   // the newest five; the rest on request, so Billing stays about as tall as Viewing habits
+      if (ch.length > 5) {
         chList.classList.add('is-short');
-        billBody.appendChild(el('button', { type: 'button', class: 'rq-btn ur-more', onclick: function () { chList.classList.remove('is-short'); this.remove(); } },
-          'Show all ' + ch.length + ' charges'));
+        billBody.appendChild(el('button', { type: 'button', class: 'ur-link', onclick: function () { chList.classList.remove('is-short'); this.remove(); } },
+          'Show all ' + ch.length + ' charges' + (failed ? ' · ' + failed + ' failed' : '')));
       }
     }
-    var billCard = card('Billing', (b.linked ? 'Linked by hand' : 'Matched by email') + ' in Stripe' + (ch.length ? ' · last ' + plural(ch.length, 'charge', 'charges') : ''), billBody);
+    var manualBtn = null;
+    if (subWrap && !manualOpen) {
+      manualBtn = el('button', { type: 'button', class: 'rq-btn ur-btn-sm', 'aria-expanded': 'false', onclick: function () {
+        var on = subWrap.classList.toggle('ur-paid-hidden');
+        this.setAttribute('aria-expanded', String(!on));
+        this.lastChild.textContent = on ? 'Record manual payment' : 'Hide manual payment';
+        if (!on) { var f = subWrap.querySelector('.gp-paid input'); if (f) f.focus(); }
+      } }, icon('plus', 14), el('span', { text: 'Record manual payment' }));
+    }
+    var billSec = sec('Billing', (b.linked ? 'Stripe · linked by hand' : 'Stripe · matched by email'), el('div', null, billBody, manualBtn), 'ur-sec--bill');
 
-    // Viewing habits
+    // ----- the rail: devices (the profile API counts the last 30 days) -----
+    var devs = w.devices || [];
+    var devSec = sec('Devices', 'last 30 days', devs.length ? el('ul', { class: 'ur-devs' }, devs.map(function (d) {
+      return el('li', null, el('span', null, el('b', { text: d.device }), d.platform ? el('small', { text: d.platform }) : null),
+        el('span', { class: 'ur-devs__n' }, el('b', { text: d.plays.toLocaleString() }), ' ' + (d.plays === 1 ? 'play' : 'plays')));
+    })) : el('p', { class: 'ur-none', text: 'Nothing played in the last 30 days.' }));
+
+    // ----- the rail: on this site -----
+    var acts = p.activity || [];
+    var ICON = { login: 'check', logout: 'logout', search: 'search', page: 'right', request: 'plus', denied: 'close', admin: 'sliders' };
+    var actSec = sec('On this site', acts.length ? String(p.activity_total) + ' recorded' : null,
+      acts.length ? el('ul', { class: 'ur-acts' }, acts.map(function (a) {
+        return el('li', { class: 'ur-acts--' + a.type }, el('span', { class: 'ur-acts__ico', 'aria-hidden': 'true' }, icon(ICON[a.type] || 'dots', 14)),
+          el('span', { class: 'ur-acts__t' }, el('b', { text: a.label }), el('small', { text: [stamp(a.at), a.detail, a.device || (a.source === 'recovered' ? 'From the sign-in record' : '')].filter(Boolean).join(' · ') })));
+      })) : el('p', { class: 'ur-none', text: 'Never signed in to this site.' }));
+
+    var acts2 = el('div', { class: 'ur-rail__acts' },
+      el('a', { class: 'rq-btn ur-btn-sm', href: '#/activity' }, icon('history', 14), 'Activity log'),
+      el('button', { type: 'button', class: 'rq-btn ur-btn-sm', onclick: function () {
+        if (window.stFocusUser) window.stFocusUser(u.id);
+        if (window.stOpenTab) window.stOpenTab('access');
+        if (window.sdOpenSettings) window.sdOpenSettings(true);
+      } }, icon('sliders', 14), 'Change access'));
+    var rail = el('aside', { class: 'ur-card ur-rail', 'aria-label': 'Who they are' }, who, acts2, billSec, devSec, actSec);
+
+    // ----- the main card: watching -----
+    var stat = function (n, l) { return el('div', { class: 'ur-stat' }, el('b', { text: n }), el('span', { text: l })); };
+    var stats = el('div', { class: 'ur-stats' },
+      stat((w.plays || 0).toLocaleString(), w.plays === 1 ? 'play' : 'plays'),
+      stat(Math.round(w.hours || 0).toLocaleString() + 'h', 'watched'),
+      stat((w.hours_window || 0) + 'h', 'last 30 days'),
+      w.transcode_pct != null ? stat(w.transcode_pct + '%', 'transcoded') : null);
     var days = w.days || [];
     var max = Math.max.apply(null, days.map(function (d) { return d.hours; }).concat([0.01]));
+    var dLabel = function (d) { return new Date(d.date + 'T12:00:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
     var bars = el('div', { class: 'ur-bars', role: 'img', 'aria-label': 'Hours watched per day, last 30 days' }, days.map(function (d) {
-      var dt = new Date(d.date + 'T12:00:00');
       return el('i', { style: 'height:' + Math.max(3, Math.round(d.hours / max * 100)) + '%', class: d.hours ? '' : 'is-zero',
-        title: dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ': ' + d.hours + ' h' });
+        title: new Date(d.date + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ': ' + d.hours + ' h' });
     }));
+    var ticks = days.length ? el('div', { class: 'ur-ticks', 'aria-hidden': 'true' },
+      [0, Math.floor(days.length / 3), Math.floor(2 * days.length / 3), days.length - 1].map(function (i) { return el('span', { text: i === days.length - 1 ? 'Today' : dLabel(days[i]) }); })) : null;
+    var chart = el('div', { class: 'ur-chart' }, el('span', { class: 'ur-chart__max', 'aria-hidden': 'true', text: (Math.round(max * 10) / 10) + 'h' }), bars, ticks);
     var topMax = Math.max.apply(null, (w.top || []).map(function (t) { return t.hours; }).concat([0.01]));
-    var habits = el('div', null, bars,
-      el('div', { class: 'ur-habits' },
-        el('div', null, el('p', { class: 'ur-eyebrow', text: 'Most watched' }),
-          (w.top || []).length ? el('ul', { class: 'ur-toplist' }, w.top.map(function (t) {
-            return el('li', null, el('span', { class: 'ur-toplist__t', text: t.title }), el('span', { class: 'ur-toplist__bar' }, el('i', { style: 'width:' + Math.round(t.hours / topMax * 100) + '%' })),
-              el('b', { text: t.hours + 'h' }));
-          })) : el('p', { class: 'ur-none', text: 'Nothing in the last 30 days.' })),
-        el('div', null, el('p', { class: 'ur-eyebrow', text: 'Devices' }),
-          (w.devices || []).length ? el('ul', { class: 'ur-devs' }, w.devices.map(function (d) {
-            return el('li', null, icon('image', 16), el('span', null, el('b', { text: d.device }), d.platform ? el('small', { text: d.platform }) : null), el('span', { class: 'ur-devs__n', text: d.plays }));
-          })) : el('p', { class: 'ur-none', text: '—' }))));
-    var habitsCard = card('Viewing habits', [el('b', { text: (w.hours_window || 0) + 'h' }), ' in the last 30 days' +
-      (w.transcode_pct != null ? ' · ' : ''), w.transcode_pct != null ? el('b', { text: w.transcode_pct + '%' }) : null, w.transcode_pct != null ? ' of all plays transcoded' : ''], habits);
+    var tops = (w.top || []).length ? el('ul', { class: 'ur-toplist' }, w.top.map(function (t) {
+      return el('li', null, el('span', { class: 'ur-toplist__t', text: t.title, title: t.title }), el('span', { class: 'ur-toplist__bar' }, el('i', { style: 'width:' + Math.round(t.hours / topMax * 100) + '%' })),
+        el('b', { text: t.hours + 'h' }));
+    })) : el('p', { class: 'ur-none', text: 'Nothing in the last 30 days.' });
+    var habits = el('div', { class: 'ur-habits' },
+      el('div', null, el('p', { class: 'ur-eyebrow', text: 'Hours per day · last 30 days' }), chart),
+      el('div', null, el('p', { class: 'ur-eyebrow', text: 'Most watched · last 30 days' }), tops));
 
-    // Play history
+    // Play history (pages through /history)
     var tbody = el('tbody');
     var more = el('button', { type: 'button', class: 'rq-btn ur-more', hidden: true }, 'Show older plays');
     var histNote = el('p', { class: 'ur-none', hidden: true });
@@ -322,12 +366,11 @@
     more.addEventListener('click', page_);
     var table = el('div', { class: 'ur-tablewrap' }, el('table', { class: 'ur-table' },
       el('thead', null, el('tr', null, ['Started', 'Title', 'Server', 'Device', 'Stream', 'Watched'].map(function (h) { return el('th', { scope: 'col', text: h }); }))), tbody));
-    var histCard = card('Play history', [el('b', { text: (w.plays || 0).toLocaleString() }), ' plays' + (w.first_play ? ' since ' + day(w.first_play) : '') + '. Newest first.'],
-      el('div', null, table, histNote, more), 'ur-card--wide');
+    var histSec = sec('Play history', (w.first_play ? 'since ' + day(w.first_play) + ' · ' : '') + 'newest first', el('div', null, table, histNote, more), 'ur-sec--wide');
 
     // Requests
     var reqs = p.requests || [];
-    var reqCard = card('Requests', reqs.length ? [el('b', { text: String(p.requests_total) }), ' made through this site'] : 'Nothing requested through this site',
+    var reqSec = sec('Requests', reqs.length ? String(p.requests_total) + ' made through this site' : null,
       reqs.length ? el('ul', { class: 'ur-reqs' }, reqs.map(function (r) {
         var what = (r.media_type === 'tv' ? 'Series' : 'Movie') + (r.year ? ' · ' + r.year : '') +
           (r.seasons && r.seasons.length ? ' · Season' + (r.seasons.length > 1 ? 's ' : ' ') + r.seasons.join(', ') : '') + (r.is4k ? ' · 4K' : '');
@@ -338,21 +381,15 @@
         var go = r.tmdb_id ? '#/requests/' + (r.media_type === 'tv' ? 'tv' : 'movie') + '/' + r.tmdb_id : null;
         return el('li', null, pic,
           el('span', { class: 'ur-reqs__t' }, go ? el('a', { href: go, text: r.title || 'Untitled' }) : el('b', { text: r.title || 'Untitled' }), el('small', { text: what })),
-          el('span', { class: 'ur-mono', text: stamp(r.at) }), el('span', { class: 'ur-tag ur-tag--' + st[1], text: st[0] }));
-      })) : el('p', { class: 'ur-none', text: 'Requests made on the Requests page show up here.' }));
+          el('span', { class: 'ur-num ur-muted', text: stamp(r.at) }), el('span', { class: 'ur-tag ur-tag--' + st[1], text: st[0] }));
+      })) : el('p', { class: 'ur-none', text: 'Nothing requested through this site yet.' }));
 
-    // Site activity
-    var acts = p.activity || [];
-    var ICON = { login: 'check', logout: 'logout', search: 'search', page: 'right', request: 'plus', denied: 'close', admin: 'sliders' };
-    var actCard = card('On this site', acts.length ? [el('b', { text: String(p.activity_total) }), ' things recorded · sign-ins, searches and pages'] : 'Nothing recorded yet',
-      acts.length ? el('ul', { class: 'ur-acts' }, acts.map(function (a) {
-        return el('li', { class: 'ur-acts--' + a.type }, el('span', { class: 'ur-acts__ico', 'aria-hidden': 'true' }, icon(ICON[a.type] || 'dots', 15)),
-          el('span', { class: 'ur-acts__t' }, el('b', { text: a.label }), a.detail ? el('small', { text: a.detail }) : null),
-          el('span', { class: 'ur-acts__dev', text: a.device || (a.source === 'recovered' ? 'From the sign-in record' : '') }),
-          el('span', { class: 'ur-mono', text: stamp(a.at) }));
-      })) : el('p', { class: 'ur-none', text: 'Sign-ins, searches and the pages they open on this site show up here.' }));
+    var main = el('section', { class: 'ur-card ur-main', 'aria-label': 'What they watch' },
+      el('div', { class: 'ur-main__head' }, el('div', null, el('h3', { class: 'ur-card__title', text: 'Watching' }),
+        el('p', { class: 'ur-card__note', text: (w.first_play ? 'Since ' + day(w.first_play) : 'No plays yet') })), stats),
+      habits, histSec, reqSec);
 
-    profEl.replaceChildren(head, el('div', { class: 'ur-two' }, billCard, habitsCard), histCard, el('div', { class: 'ur-two' }, reqCard, actCard));
+    profEl.replaceChildren(el('div', { class: 'ur-p3' }, rail, main));
     page_();
     if (window.gsUI.isPhone()) { window.scrollTo({ top: 0 }); }
   }
@@ -362,7 +399,7 @@
     if (r.poster) { var im = new Image(); im.onload = function () { thumb.style.backgroundImage = 'url("' + r.poster + '")'; }; im.src = r.poster; }
     var watched = r.live ? 'Watching now' : hm(r.watched_min);
     return el('tr', { class: r.live ? 'is-live' : '' },
-      el('td', { class: 'ur-mono', text: stamp(r.started_at) }),
+      el('td', { class: 'ur-num ur-nowrap ur-muted', text: stamp(r.started_at) }),
       el('td', null, el('span', { class: 'ur-play' }, thumb, el('span', null, el('b', { text: r.title || 'Unknown' }), r.subtitle ? el('small', { text: r.subtitle }) : null))),
       el('td', { class: 'ur-nowrap', text: r.server || '' }),
       el('td', null, el('span', { class: 'ur-stack' }, el('span', { text: r.device || r.player || '—' }), el('small', { text: [r.resolution, r.location].filter(Boolean).join(' · ') }))),
