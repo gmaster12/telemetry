@@ -80,3 +80,15 @@ def test_nothing_without_radarr_or_books(cx):
         store.set_setting(k + "_url", None)
     body = client(cx).get("/api/requests/downloads").json()
     assert body["items"] == [] and body["sources"] == {"seerr": "off", "books": "off"}
+
+
+def test_minutes_left_prefers_timeleft_over_skewed_arr_clock():
+    """estimatedCompletionTime is the Arr host clock + timeleft; a host 2 h fast must not show "about 2 h left"."""
+    import datetime as dt
+    from app.arr import _minutes_left
+    now = dt.datetime(2026, 12, 11, 15, 5, tzinfo=dt.timezone.utc).timestamp()
+    rec = {"timeleft": "00:05:50", "estimatedCompletionTime": "2026-12-11T17:10:50Z"}
+    assert _minutes_left(rec, now) == 6
+    # Without timeleft, the timestamp is still used.
+    assert _minutes_left({"estimatedCompletionTime": "2026-12-11T15:35:00Z"}, now) == 30
+    assert _minutes_left({}, now) is None

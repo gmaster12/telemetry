@@ -86,6 +86,14 @@ def problem_text(rec: dict) -> str:
 
 
 def _minutes_left(rec: dict, now: float) -> int | None:
+    # Prefer `timeleft` (a duration straight from the download client). `estimatedCompletionTime` is
+    # "Arr host clock + timeleft", so a skewed clock on the Arr host shifts every estimate (BASESTAR ran
+    # 2 h fast and a 5-minute episode showed "about 2 h left"). Fall back to it only without `timeleft`.
+    left = str(rec.get("timeleft") or "")
+    m = re.match(r"(?:(\d+)\.)?(\d+):(\d+):(\d+)", left)
+    if m:
+        d, h, mi, s = (int(x or 0) for x in m.groups())
+        return round(d * 1440 + h * 60 + mi + s / 60)
     eta = rec.get("estimatedCompletionTime")
     if eta:
         try:
@@ -93,11 +101,6 @@ def _minutes_left(rec: dict, now: float) -> int | None:
             return max(0, round((t - now) / 60))
         except ValueError:
             pass
-    left = str(rec.get("timeleft") or "")
-    m = re.match(r"(?:(\d+)\.)?(\d+):(\d+):(\d+)", left)
-    if m:
-        d, h, mi, s = (int(x or 0) for x in m.groups())
-        return round(d * 1440 + h * 60 + mi + s / 60)
     return None
 
 
